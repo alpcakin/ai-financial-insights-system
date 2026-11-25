@@ -21,6 +21,15 @@ void main() {
     });
   });
 
+  group('formatQuantity', () {
+    test('groups thousands and drops trailing zeros', () {
+      expect(formatQuantity(5000000), '5,000,000');
+      expect(formatQuantity(10), '10');
+      expect(formatQuantity(0.25), '0.25');
+      expect(formatQuantity(1234.5), '1,234.5');
+    });
+  });
+
   group('formatPrice', () {
     test('prices from one dollar up look like amounts', () {
       expect(formatPrice(1), '\$1.00');

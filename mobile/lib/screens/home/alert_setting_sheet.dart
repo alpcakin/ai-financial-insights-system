@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../data/models/alert_models.dart';
 import '../../providers/alert_settings_provider.dart';
 import '../../providers/auth_provider.dart';
 
@@ -60,9 +61,20 @@ class _AlertSettingSheetState extends ConsumerState<AlertSettingSheet> {
     }
   }
 
+  /// The automatic threshold as a percentage once the server has computed it.
+  String _description(UsualMove? usual) {
+    final threshold = usual?.thresholdPct;
+    final normal = usual?.usualMovePct;
+    if (_mode != 'auto' || threshold == null || normal == null) return _descriptions[_mode]!;
+    return 'Alerts when the price moves about ±${threshold.toStringAsFixed(1)}% in a day: '
+        '2.58 times its usual daily move of ${normal.toStringAsFixed(1)}%. '
+        'The number follows the asset\'s own recent volatility.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final isSaving = ref.watch(alertSettingsProvider).isSaving;
+    final usual = ref.watch(usualMoveProvider(widget.symbol)).valueOrNull;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -94,7 +106,7 @@ class _AlertSettingSheetState extends ConsumerState<AlertSettingSheet> {
             ),
             const SizedBox(height: 12),
             Text(
-              _descriptions[_mode]!,
+              _description(usual),
               style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B)),
             ),
             if (_mode == 'percent') ...[

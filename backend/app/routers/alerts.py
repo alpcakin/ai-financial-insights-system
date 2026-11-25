@@ -8,8 +8,15 @@ from app.models.alert import (
     AlertSettingsResponse,
     AlertsResponse,
     RegisterTokenRequest,
+    UsualMoveResponse,
 )
-from app.services.alert_service import get_alert_settings, get_alerts, mark_alerts_read, set_alert_setting
+from app.services.alert_service import (
+    get_alert_settings,
+    get_alerts,
+    get_usual_move,
+    mark_alerts_read,
+    set_alert_setting,
+)
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -30,6 +37,15 @@ def list_alert_settings(
     db=Depends(get_db),
 ):
     return get_alert_settings(db, current_user["id"])
+
+
+@router.get("/usual-move/{symbol}", response_model=UsualMoveResponse)
+def read_usual_move(
+    symbol: str,
+    current_user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    return get_usual_move(db, symbol)
 
 
 @router.put("/settings/{symbol}", response_model=AlertSettingResponse)

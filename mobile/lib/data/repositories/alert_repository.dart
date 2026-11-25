@@ -82,6 +82,21 @@ class AlertRepository {
         body['detail'] as String? ?? 'Failed to load alert settings');
   }
 
+  Future<UsualMove> getUsualMove(String token, String symbol) async {
+    final response = await http
+        .get(
+          Uri.parse('${AppConstants.baseUrl}/alerts/usual-move/${Uri.encodeComponent(symbol)}'),
+          headers: _headers(token),
+        )
+        .timeout(_timeout);
+
+    final body = _decode(response);
+
+    if (response.statusCode == 200) return UsualMove.fromJson(body);
+
+    throw AlertException(body['detail'] as String? ?? 'Failed to load the usual move');
+  }
+
   Future<AlertSetting> updateSetting(
     String token,
     String symbol, {

@@ -4,7 +4,6 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../providers/alert_provider.dart';
 import '../../providers/auth_provider.dart';
-import '../news/article_widgets.dart';
 import 'alert_card.dart';
 
 class AlertsScreen extends ConsumerStatefulWidget {
@@ -115,11 +114,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                     itemCount: state.alerts.length,
                     itemBuilder: (context, index) {
                       final alert = state.alerts[index];
-                      final articleId = alert.articleId;
-                      return AlertCard(
-                        alert: alert,
-                        onTap: articleId == null ? null : () => openFeedArticle(context, ref, articleId),
-                      );
+                      return AlertCard(alert: alert, onTap: alertTarget(context, ref, alert));
                     },
                   ),
       ),

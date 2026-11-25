@@ -1,9 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/severity.dart';
 import '../../data/models/alert_models.dart';
 import '../../widgets/ai_provider_badge.dart';
+import '../news/article_widgets.dart';
+import '../news/asset_news_screen.dart';
+
+/// What tapping an alert opens: the story of a news alert, the page of the
+/// asset that moved, or nothing.
+VoidCallback? alertTarget(BuildContext context, WidgetRef ref, AlertItem alert) {
+  final articleId = alert.articleId;
+  final symbol = alert.assetSymbol;
+  if (articleId != null) return () => openFeedArticle(context, ref, articleId);
+  if (alert.alertType == 'volatility' && symbol != null) return () => openAssetPage(context, ref, symbol);
+  return null;
+}
 
 class AlertCard extends StatelessWidget {
   final AlertItem alert;

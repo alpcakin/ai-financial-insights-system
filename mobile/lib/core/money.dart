@@ -15,6 +15,13 @@ String formatAmount(double value, {bool signed = false}) {
   return '$sign\$${_grouped(value.abs())}';
 }
 
+/// A held quantity with thousands separators and no trailing zeros: "5,000,000", "0.25".
+String formatQuantity(double value) {
+  final parts = value.toStringAsFixed(8).replaceFirst(RegExp(r'\.?0+$'), '').split('.');
+  final whole = parts[0].replaceAll(_thousands, ',');
+  return parts.length > 1 ? '$whole.${parts[1]}' : whole;
+}
+
 /// A unit price. Below one dollar it keeps four significant digits, so a coin
 /// worth a fraction of a cent does not read "$0.00".
 String formatPrice(double value) {

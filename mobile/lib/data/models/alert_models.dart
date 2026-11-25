@@ -125,3 +125,17 @@ class AlertSetting {
         thresholdPct: (json['threshold_pct'] as num?)?.toDouble(),
       );
 }
+
+/// An asset's usual daily move and the move that raises an automatic price
+/// alert now, in percent. Both are null without enough price history.
+class UsualMove {
+  final double? usualMovePct;
+  final double? thresholdPct;
+
+  const UsualMove({this.usualMovePct, this.thresholdPct});
+
+  factory UsualMove.fromJson(Map<String, dynamic> json) => UsualMove(
+        usualMovePct: (json['usual_move_pct'] as num?)?.toDouble(),
+        thresholdPct: (json['threshold_pct'] as num?)?.toDouble(),
+      );
+}

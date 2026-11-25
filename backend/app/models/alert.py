@@ -50,6 +50,14 @@ class AlertSettingResponse(BaseModel):
     threshold_pct: float | None = None
 
 
+class UsualMoveResponse(BaseModel):
+    """None when there is not enough price history."""
+
+    asset_symbol: str
+    usual_move_pct: float | None
+    threshold_pct: float | None
+
+
 class AlertSettingsResponse(BaseModel):
     """Only assets with a non-default choice are listed."""
 

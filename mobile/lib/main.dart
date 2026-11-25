@@ -9,6 +9,7 @@ import 'screens/alerts/alerts_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/main_screen.dart';
 import 'screens/news/article_widgets.dart';
+import 'screens/news/asset_news_screen.dart';
 import 'services/fcm_service.dart';
 
 final _navigatorKey = GlobalKey<NavigatorState>();
@@ -174,13 +175,17 @@ class _AuthGateState extends ConsumerState<_AuthGate> with WidgetsBindingObserve
     }
   }
 
-  /// A tapped push opens its story, or the alert list when it has none.
+  /// A tapped push opens its story or the page of the asset that moved, else
+  /// the alert list.
   void _openFromNotification(Map<String, dynamic> data) {
     final navigator = _navigatorKey.currentState;
     if (navigator == null || !ref.read(authProvider).isAuthenticated) return;
     final articleId = data['article_id'];
+    final symbol = data['asset_symbol'];
     if (articleId is String) {
       openFeedArticle(navigator.context, ref, articleId);
+    } else if (symbol is String) {
+      openAssetPage(navigator.context, ref, symbol);
     } else {
       navigator.push(MaterialPageRoute(builder: (_) => const AlertsScreen()));
     }

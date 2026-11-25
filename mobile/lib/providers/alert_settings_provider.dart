@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/alert_models.dart';
 import '../data/repositories/alert_repository.dart';
 import 'alert_provider.dart';
+import 'auth_provider.dart';
 
 class AlertSettingsState {
   /// Only assets with a non-default choice, keyed by symbol.
@@ -87,4 +88,10 @@ class AlertSettingsNotifier extends StateNotifier<AlertSettingsState> {
 final alertSettingsProvider =
     StateNotifierProvider<AlertSettingsNotifier, AlertSettingsState>((ref) {
   return AlertSettingsNotifier(ref.read(alertRepositoryProvider));
+});
+
+/// The automatic price alert threshold of one asset, as a percentage.
+final usualMoveProvider = FutureProvider.autoDispose.family<UsualMove, String>((ref, symbol) {
+  final token = ref.watch(authProvider.select((s) => s.token)) ?? '';
+  return ref.read(alertRepositoryProvider).getUsualMove(token, symbol);
 });

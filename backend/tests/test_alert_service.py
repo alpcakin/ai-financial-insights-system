@@ -11,6 +11,7 @@ from app.services.alert_service import (
     _severity_from_z,
     generate_impact_alerts,
     generate_volatility_alerts,
+    get_usual_move,
     mark_alerts_read,
     set_alert_setting,
 )
@@ -36,6 +37,18 @@ def _daily_closes(last_move: float, sessions: int = 80) -> pd.Series:
         closes.append(closes[-1] * (1.01 if i % 2 == 0 else 0.99))
     closes.append(closes[-1] * (1 + last_move))
     return pd.Series(closes, index=pd.date_range("2026-01-05", periods=sessions, freq="B"))
+
+
+def _crypto_hourly(last_move: float, days: int = 80) -> pd.Series:
+    """Hourly prices of UTC days that close +1% and -1% in turn, so sigma is exactly 1%,
+    then seven hours of today; the last one is ``last_move`` above 24 hours earlier."""
+    prices, price = [], 100.0
+    for day in range(days):
+        if day:
+            price *= 1.01 if day % 2 else 0.99
+        prices += [price] * 24
+    prices += [price] * 6 + [price * (1 + last_move)]
+    return pd.Series(prices, index=pd.date_range("2026-02-01", periods=len(prices), freq="h", tz="UTC"))
 
 
 def _mock_prices(mock_ticker, daily: pd.Series, hourly: pd.Series | None = None):
@@ -251,6 +264,38 @@ def test_volatility_alert_needs_enough_history(mock_ticker):
 
 
 @patch("app.services.alert_service.yf.Ticker")
+def test_usual_move_is_the_sigma_the_alert_check_uses(mock_ticker):
+    _mock_prices(mock_ticker, _daily_closes(0.0))
+    usual = get_usual_move(make_db({}), "aapl")
+    assert usual["asset_symbol"] == "AAPL"
+    assert usual["usual_move_pct"] == pytest.approx(1.0)
+    assert usual["threshold_pct"] == pytest.approx(VOLATILITY_SIGMA)
+
+
+@patch("app.services.alert_service.yf.Ticker")
+def test_usual_move_without_enough_history_is_unknown(mock_ticker):
+    _mock_prices(mock_ticker, _daily_closes(0.0, sessions=40))
+    usual = get_usual_move(make_db({}), "AAPL")
+    assert usual["usual_move_pct"] is None and usual["threshold_pct"] is None
+
+
+def test_usual_move_of_an_unknown_asset_is_404():
+    with pytest.raises(HTTPException) as e:
+        get_usual_move(make_db({}), "NOPE")
+    assert e.value.status_code == 404
+
+
+@patch("app.services.alert_service.yf.Ticker")
+def test_volatility_push_carries_the_asset_to_open(mock_ticker):
+    _mock_prices(mock_ticker, _daily_closes(0.10))
+    db = _volatility_db({"portfolio": [{"user_id": "u1", "asset_symbol": "AAPL"}]})
+    with patch("app.services.alert_service.batch_fetch_fcm_tokens", return_value={"u1": "tok"}), \
+            patch("app.services.alert_service.notify_alert_with_token") as notify:
+        assert generate_volatility_alerts(db) == 1
+    assert notify.call_args.kwargs["data"] == {"asset_symbol": "AAPL"}
+
+
+@patch("app.services.alert_service.yf.Ticker")
 def test_volatility_alert_covers_watchlist_assets(mock_ticker):
     _mock_prices(mock_ticker, _daily_closes(0.10))
     db = _volatility_db({"watchlist": [{"user_id": "u1", "asset_symbol": "MSFT"}]})
@@ -276,8 +321,7 @@ def test_volatility_alert_dedup_is_per_session(mock_ticker):
 
 @patch("app.services.alert_service.yf.Ticker")
 def test_crypto_volatility_uses_24_hours_and_one_alert_a_day(mock_ticker):
-    hourly_index = pd.date_range("2026-04-27 00:00", periods=30, freq="h", tz="UTC")
-    hourly = pd.Series([100.0] * 29 + [105.0], index=hourly_index)
+    hourly = _crypto_hourly(0.05)
     _mock_prices(mock_ticker, _daily_closes(0.0), hourly)
     db = _volatility_db({"portfolio": [{"user_id": "u1", "asset_symbol": "BTC-USD"}]})
 
@@ -285,9 +329,30 @@ def test_crypto_volatility_uses_24_hours_and_one_alert_a_day(mock_ticker):
     alert = db.inserted[0]
     assert alert["message"] == "BTC-USD moved up 5.0% in 24 hours"
     assert alert["severity"] == 3  # 5 times its usual 1% day
-    assert alert["session_date"] == "2026-04-28"
+    assert alert["session_date"] == hourly.index[-1].date().isoformat()
     db.alerts.gte.assert_called_once()
     assert db.alerts.gte.call_args.args[0] == "created_at"
+
+
+@patch("app.services.alert_service.yf.Ticker")
+def test_crypto_sigma_comes_from_hourly_prices_not_rounded_daily_bars(mock_ticker):
+    # Daily bars rounded like SHIB's (journal 2.40): flat for weeks, then a 20% step.
+    # Read from them, sigma would be about 3.7% and a 5% move would raise nothing.
+    rounded = pd.Series([5e-6] * 70 + [6e-6] * 10, index=pd.date_range("2026-02-01", periods=80, freq="D"))
+    _mock_prices(mock_ticker, rounded, _crypto_hourly(0.05))
+    db = _volatility_db({"portfolio": [{"user_id": "u1", "asset_symbol": "BTC-USD"}]})
+
+    assert generate_volatility_alerts(db) == 1
+    asked = mock_ticker.return_value.history.call_args_list
+    assert {call.kwargs.get("interval") for call in asked} == {"1h"}
+
+
+@patch("app.services.alert_service.yf.Ticker")
+def test_crypto_volatility_needs_enough_history(mock_ticker):
+    _mock_prices(mock_ticker, _daily_closes(0.0), _crypto_hourly(0.10, days=40))
+    db = _volatility_db({"portfolio": [{"user_id": "u1", "asset_symbol": "BTC-USD"}]})
+
+    assert generate_volatility_alerts(db) == 0
 
 
 @patch("app.services.alert_service.yf.Ticker")

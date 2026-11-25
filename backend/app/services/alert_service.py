@@ -10,7 +10,7 @@ from supabase import Client
 
 from app.models.alert import AlertSettingRequest
 from app.services.ai_service import ALERT_SEVERITY, SEVERITY_LEVELS
-from app.services.asset_catalog import load_catalog
+from app.services.asset_catalog import get_asset, load_catalog
 from app.services.notification_service import (
     batch_fetch_fcm_tokens,
     batch_fetch_impact_push,
@@ -117,6 +117,8 @@ class VolatilityMove:
     #: Stocks, ETFs and commodities: the session that moved. Crypto: the UTC day of the check.
     session: date
     rolling_24h: bool
+    #: The asset's usual daily move (RiskMetrics sigma), as a fraction.
+    sigma: float
 
 
 def _ewma_sigma(closes: pd.Series) -> float | None:
@@ -136,28 +138,30 @@ def _session_move(symbol: str) -> VolatilityMove | None:
     if sigma is None:
         return None
     change = closes.iloc[-1] / closes.iloc[-2] - 1
-    return VolatilityMove(float(change * 100), float(abs(change) / sigma), closes.index[-1].date(), False)
+    return VolatilityMove(float(change * 100), float(abs(change) / sigma), closes.index[-1].date(), False, sigma)
 
 
 def _rolling_24h_move(symbol: str) -> VolatilityMove | None:
-    """Crypto has no close: last price against the price 24 hours earlier, sigma from
-    daily (00:00 UTC to 00:00 UTC) returns before today."""
-    ticker = yf.Ticker(symbol)
-    hourly = ticker.history(period="2d", interval="1h")["Close"].dropna()
-    daily = ticker.history(period=HISTORY_PERIOD)["Close"].dropna()
-    if hourly.empty or len(daily) < MIN_RETURNS + 2:
+    """Crypto has no close: last price against the price 24 hours earlier. Sigma comes
+    from the returns of the UTC days before today, each closed by its last hourly
+    price, as the threshold was measured (DEVELOPMENT_JOURNAL.md 2.40, 2.92). Yahoo's
+    daily bars are not used: it rounds them for coins worth a fraction of a cent."""
+    hourly = yf.Ticker(symbol).history(period=HISTORY_PERIOD, interval="1h")["Close"].dropna()
+    if hourly.empty:
+        return None
+    hourly.index = hourly.index.tz_convert("UTC")
+    days = hourly.groupby(hourly.index.date).last()
+    if len(days) < MIN_RETURNS + 2:
         return None
     now = hourly.index[-1]
     earlier = hourly[hourly.index <= now - pd.Timedelta(hours=24)]
     if earlier.empty or earlier.iloc[-1] == 0:
         return None
-    sigma = _ewma_sigma(daily.iloc[:-1])
+    sigma = _ewma_sigma(days.iloc[:-1])
     if sigma is None:
         return None
     change = hourly.iloc[-1] / earlier.iloc[-1] - 1
-    return VolatilityMove(
-        float(change * 100), float(abs(change) / sigma), now.tz_convert("UTC").date(), True,
-    )
+    return VolatilityMove(float(change * 100), float(abs(change) / sigma), now.date(), True, sigma)
 
 
 def _fetch_volatility_move(symbol: str, asset_type: str | None) -> VolatilityMove | None:
@@ -168,6 +172,22 @@ def _fetch_volatility_move(symbol: str, asset_type: str | None) -> VolatilityMov
     except Exception as e:
         logger.error("Failed to fetch prices for %s: %s", symbol, e)
         return None
+
+
+def get_usual_move(db: Client, symbol: str) -> dict:
+    """An asset's usual daily move and the move that raises an automatic price alert
+    now, both in percent, so the app can show the automatic threshold as a number.
+    Both are None when there is not enough price history."""
+    asset = get_asset(db, symbol)
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown asset symbol")
+    move = _fetch_volatility_move(asset["symbol"], asset["type"])
+    usual = move.sigma * 100 if move else None
+    return {
+        "asset_symbol": asset["symbol"],
+        "usual_move_pct": usual,
+        "threshold_pct": usual * VOLATILITY_SIGMA if usual else None,
+    }
 
 
 def _severity_from_z(z: float) -> int:
@@ -261,7 +281,10 @@ def generate_volatility_alerts(db: Client) -> int:
                     alert_id = insert.data[0]["id"]
                     fcm_token = fcm_tokens.get(user_id)
                     if fcm_token:
-                        notify_alert_with_token(db, alert_id, fcm_token, f"Volatility Alert: {symbol}", message)
+                        notify_alert_with_token(
+                            db, alert_id, fcm_token, f"Volatility Alert: {symbol}", message,
+                            data={"asset_symbol": symbol},
+                        )
                     created += 1
             except Exception as e:
                 logger.error("Failed to create volatility alert for user %s, %s: %s", user_id, symbol, e)
