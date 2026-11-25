@@ -699,7 +699,10 @@ class _PortfolioDetailsSheetState extends ConsumerState<_PortfolioDetailsSheet> 
 
   @override
   Widget build(BuildContext context) {
-    final isLoading = ref.watch(portfolioProvider).isLoading;
+    final portfolio = ref.watch(portfolioProvider);
+    final isLoading = portfolio.isLoading;
+    final holdings = portfolio.assets.where((a) => a.assetSymbol == widget.asset.symbol);
+    final held = holdings.isEmpty ? null : holdings.first;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -715,13 +718,21 @@ class _PortfolioDetailsSheetState extends ConsumerState<_PortfolioDetailsSheet> 
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Add ${widget.asset.symbol}',
+              held == null ? 'Add ${widget.asset.symbol}' : 'Add a purchase of ${widget.asset.symbol}',
               style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700),
             ),
             Text(
               widget.asset.name,
               style: GoogleFonts.inter(fontSize: 13, color: _faint),
             ),
+            if (held != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                'You hold ${formatQuantity(held.quantity)} at ${formatPrice(held.purchasePrice)}. '
+                'This purchase joins it at the average price of both.',
+                style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF475569), height: 1.4),
+              ),
+            ],
             const SizedBox(height: 20),
             TextFormField(
               controller: _quantityCtrl,
@@ -746,7 +757,7 @@ class _PortfolioDetailsSheetState extends ConsumerState<_PortfolioDetailsSheet> 
                       width: 20,
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
-                  : const Text('Add to Portfolio'),
+                  : Text(held == null ? 'Add to Portfolio' : 'Add purchase'),
             ),
           ],
         ),

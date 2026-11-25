@@ -390,44 +390,107 @@ class _AssetPerformanceSection extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    a.symbol,
-                    style: GoogleFonts.inter(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        a.symbol,
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
                     ),
-                  ),
+                    const Spacer(),
+                    Text(
+                      '$sign${a.changePct.toStringAsFixed(2)}%',
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      formatAmount(a.valueNow),
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        color: const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
                 ),
-                const Spacer(),
-                Text(
-                  '$sign${a.changePct.toStringAsFixed(2)}%',
-                  style: GoogleFonts.inter(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: color,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  formatAmount(a.valueNow),
-                  style: GoogleFonts.inter(
-                    fontSize: 12,
-                    color: const Color(0xFF64748B),
-                  ),
-                ),
+                if (a.news != null) _AssetNewsLines(news: a.news!),
               ],
             ),
           );
         }),
+      ],
+    );
+  }
+}
+
+/// The week's stories about one asset next to its price move: how many, which
+/// way they pointed for it, and the strongest one, which opens.
+class _AssetNewsLines extends ConsumerWidget {
+  final AssetNews news;
+
+  const _AssetNewsLines({required this.news});
+
+  String _summary() {
+    if (news.stories == 0) return 'No stories about it in your feed this week';
+    final parts = [
+      if (news.negative > 0) '${news.negative} negative',
+      if (news.positive > 0) '${news.positive} positive',
+      if (news.neutral > 0) '${news.neutral} neutral',
+    ];
+    return '${news.stories} ${news.stories == 1 ? 'story' : 'stories'}: ${parts.join(', ')}';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final top = news.top;
+    final (icon, color) = switch (top?.impact) {
+      'positive' => (Icons.arrow_upward_rounded, const Color(0xFF10B981)),
+      'negative' => (Icons.arrow_downward_rounded, const Color(0xFFEF4444)),
+      _ => (Icons.remove_rounded, const Color(0xFF94A3B8)),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 8),
+        Text(_summary(), style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B))),
+        if (top != null)
+          InkWell(
+            onTap: () => openFeedArticle(context, ref, top.id),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  Icon(icon, size: 14, color: color),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      top.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFF0F172A)),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, size: 16, color: Color(0xFF94A3B8)),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }

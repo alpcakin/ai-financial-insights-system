@@ -1,89 +1,29 @@
-import math
-
 from fastapi import HTTPException, status
 from supabase import Client
-import yfinance as yf
 
 from app.models.watchlist import AddWatchlistRequest, WatchlistItemResponse
 from app.services.asset_catalog import LISTED_STATUSES, get_asset
+from app.services.quote_service import Quote, get_quote, get_quotes
 from app.services.topic_service import auto_subscribe, auto_unsubscribe
 
 
-def _get_price_info(symbol: str) -> tuple[float | None, float | None, float | None]:
-    try:
-        fast_info = yf.Ticker(symbol).fast_info
-        price = fast_info.last_price
-        prev_close = fast_info.previous_close
-
-        if price is None or math.isnan(price):
-            return None, None, None
-
-        price = float(price)
-        change: float | None = None
-        change_pct: float | None = None
-
-        if prev_close and not math.isnan(prev_close) and prev_close > 0:
-            change = price - float(prev_close)
-            change_pct = (change / float(prev_close)) * 100
-
-        return price, change, change_pct
-    except Exception:
-        return None, None, None
-
-
-def _get_batch_price_info(symbols: list[str]) -> dict[str, tuple[float | None, float | None, float | None]]:
-    if not symbols:
-        return {}
-    try:
-        tickers = yf.Tickers(" ".join(symbols))
-        result = {}
-        for sym in symbols:
-            try:
-                fast_info = tickers.tickers[sym].fast_info
-                price = fast_info.last_price
-                prev_close = fast_info.previous_close
-
-                if price is None or math.isnan(price):
-                    result[sym] = (None, None, None)
-                    continue
-
-                price = float(price)
-                change: float | None = None
-                change_pct: float | None = None
-
-                if prev_close and not math.isnan(prev_close) and prev_close > 0:
-                    change = price - float(prev_close)
-                    change_pct = (change / float(prev_close)) * 100
-
-                result[sym] = (price, change, change_pct)
-            except Exception:
-                result[sym] = (None, None, None)
-        return result
-    except Exception:
-        return {sym: (None, None, None) for sym in symbols}
-
-
-def _build_response(row: dict, price_info: tuple[float | None, float | None, float | None]) -> WatchlistItemResponse:
-    price, change, change_pct = price_info
+def _build_response(row: dict, quote: Quote) -> WatchlistItemResponse:
     return WatchlistItemResponse(
         id=row['id'],
         user_id=row['user_id'],
         asset_symbol=row['asset_symbol'],
         asset_type=row['asset_type'],
-        current_price=price,
-        price_change=change,
-        price_change_pct=change_pct,
+        current_price=quote.price,
+        price_change=quote.change,
+        price_change_pct=quote.change_pct,
         added_at=str(row['added_at']),
     )
 
 
 def get_watchlist(db: Client, user_id: str) -> list[WatchlistItemResponse]:
     result = db.table('watchlist').select('*').eq('user_id', user_id).execute()
-
-    symbols = [row['asset_symbol'] for row in result.data]
-    prices = _get_batch_price_info(symbols)
-
-    return [_build_response(row, prices.get(row['asset_symbol'], (None, None, None))) for row in result.data]
+    quotes = get_quotes({row['asset_symbol']: row['asset_type'] for row in result.data})
+    return [_build_response(row, quotes[row['asset_symbol']]) for row in result.data]
 
 
 def add_item(db: Client, user_id: str, request: AddWatchlistRequest) -> WatchlistItemResponse:
@@ -122,8 +62,7 @@ def add_item(db: Client, user_id: str, request: AddWatchlistRequest) -> Watchlis
         )
 
     auto_subscribe(db, user_id, asset['category'])
-    price_info = _get_price_info(symbol)
-    return _build_response(result.data[0], price_info)
+    return _build_response(result.data[0], get_quote(symbol, asset['type']))
 
 
 def delete_item(db: Client, user_id: str, item_id: str) -> None:

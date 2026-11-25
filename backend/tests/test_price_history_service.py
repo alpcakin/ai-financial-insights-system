@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
-from app.services.price_history_service import KEEP_DAYS, daily_closes, ensure_closes, refresh_closes
+from app.services.price_history_service import KEEP_DAYS, daily_closes, ensure_closes, read_closes, refresh_closes
 from tests.catalog import CATALOG, catalog_row
 from tests.conftest import chain_mock
 
@@ -83,3 +83,19 @@ def test_a_new_holding_gets_its_closes_unless_they_are_already_there():
         fetch.reset_mock()
         ensure_closes(db, "AAPL", "stock")
         fetch.assert_not_called()
+
+
+def test_closes_are_read_in_a_stable_order_page_by_page():
+    first = chain_mock([{"symbol": "AAPL", "close_date": "2026-11-01", "price": 1.0}] * 1000)
+    second = chain_mock([{"symbol": "MSFT", "close_date": "2026-11-02", "price": 2.0}])
+    pages = [first, second]
+    db = MagicMock()
+    db.table.side_effect = lambda name: pages.pop(0)
+
+    rows = read_closes(db, ["AAPL", "MSFT"], "2026-11-01", "2026-11-15")
+
+    assert len(rows) == 1001
+    # Date alone is not unique; symbol makes the order the same on every page.
+    assert [c.args for c in first.order.call_args_list] == [("close_date",), ("symbol",)]
+    second.range.assert_called_once_with(1000, 1999)
+    first.lte.assert_called_once_with("close_date", "2026-11-15")

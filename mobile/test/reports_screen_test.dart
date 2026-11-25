@@ -97,4 +97,40 @@ void main() {
     expect(find.text('Not investment advice.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('each asset shows what the week\'s stories said about it', (tester) async {
+    final nvda = AssetPerformance(
+      symbol: 'NVDA',
+      quantity: 1,
+      priceNow: 94,
+      price7dAgo: 100,
+      changePct: -6,
+      valueNow: 94,
+      news: const AssetNews(
+        stories: 4,
+        positive: 1,
+        negative: 3,
+        top: TopStory(id: 's1', title: 'Export curbs widen', impact: 'negative', severity: 3),
+      ),
+    );
+    final quiet = AssetPerformance(
+      symbol: 'XOM',
+      quantity: 1,
+      priceNow: 101,
+      price7dAgo: 100,
+      changePct: 1,
+      valueNow: 101,
+      news: const AssetNews(stories: 0, positive: 0, negative: 0),
+    );
+    await _pump(tester, [_report('r3', '2026-11-08', '2026-11-15', assets: [nvda, quiet, _asset('MS', 2)])]);
+    await tester.tap(find.text('Nov 8 – Nov 15'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('4 stories: 3 negative, 1 positive'), findsOneWidget);
+    expect(find.text('Export curbs widen'), findsOneWidget);
+    expect(find.text('No stories about it in your feed this week'), findsOneWidget);
+    // A report made before the stories were counted shows only the price.
+    expect(find.textContaining('stories:'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

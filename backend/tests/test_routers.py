@@ -122,14 +122,8 @@ def test_get_portfolio_200(client, mock_db):
 
 def test_add_portfolio_201(client, mock_db):
     from unittest.mock import patch
-    import pandas as pd
 
-    with patch("app.services.portfolio_service.yf.Ticker") as mock_ticker, \
-            patch("app.routers.portfolio.ensure_closes") as ensure_closes:
-        mock_ticker.return_value.history.return_value = pd.DataFrame(
-            {"Close": [149.0, 155.0]},
-            index=pd.date_range("2026-04-27", periods=2),
-        )
+    with patch("app.routers.portfolio.ensure_closes") as ensure_closes:
         mock_db.table.side_effect = [
             chain_mock(CATALOG),
             chain_mock([]),

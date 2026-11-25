@@ -1,6 +1,5 @@
 import re
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
@@ -109,8 +108,7 @@ def test_add_asset_takes_type_and_category_from_the_catalog():
         "asset_symbol": "aapl", "asset_type": "crypto", "category": "Banking",
         "quantity": 1, "purchase_price": 1.0,
     })
-    with patch("app.services.portfolio_service._get_current_price", return_value=None):
-        add_asset(db, "u1", req)
+    add_asset(db, "u1", req)
     payload = insert.insert.call_args.args[0]
     assert (payload["asset_symbol"], payload["asset_type"], payload["category"]) == (
         "AAPL", "stock", "Consumer Electronics",
@@ -119,8 +117,7 @@ def test_add_asset_takes_type_and_category_from_the_catalog():
 
 def test_add_asset_stores_the_current_symbol_of_a_renamed_asset():
     db = FakeDB(assets=[catalog_row("ARB11841-USD", "Arbitrum", "crypto", "DeFi", previous_symbols=["ARB-USD"])])
-    with patch("app.services.portfolio_service._get_current_price", return_value=None):
-        add_asset(db, "u1", AddAssetRequest(asset_symbol="ARB-USD", quantity=1, purchase_price=1.0))
+    add_asset(db, "u1", AddAssetRequest(asset_symbol="ARB-USD", quantity=1, purchase_price=1.0))
     assert [r["asset_symbol"] for r in db.rows("portfolio")] == ["ARB11841-USD"]
 
 
@@ -135,8 +132,7 @@ def test_add_watchlist_item_takes_type_and_category_from_the_catalog():
     db = make_db({})
     db.table.side_effect = [chain_mock(CATALOG), chain_mock([]), insert, chain_mock([]), chain_mock([])]
     req = AddWatchlistRequest.model_validate({"asset_symbol": "aapl", "asset_type": "crypto", "category": "Banking"})
-    with patch("app.services.watchlist_service._get_price_info", return_value=(None, None, None)):
-        add_item(db, "u1", req)
+    add_item(db, "u1", req)
     payload = insert.insert.call_args.args[0]
     assert (payload["asset_symbol"], payload["asset_type"], payload["category"]) == (
         "AAPL", "stock", "Consumer Electronics",

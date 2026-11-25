@@ -28,6 +28,42 @@ class ArticleSummary {
       );
 }
 
+/// The week's strongest story about one asset and its direction for that asset.
+class TopStory {
+  final String id;
+  final String title;
+  final String impact;
+  final int? severity;
+
+  const TopStory({required this.id, required this.title, required this.impact, this.severity});
+
+  factory TopStory.fromJson(Map<String, dynamic> json) => TopStory(
+        id: json['id'] as String,
+        title: json['title'] as String? ?? '',
+        impact: json['impact'] as String? ?? 'neutral',
+        severity: json['severity'] as int?,
+      );
+}
+
+/// What the week's stories in the feed said about one asset, from the stored analyses.
+class AssetNews {
+  final int stories;
+  final int positive;
+  final int negative;
+  final TopStory? top;
+
+  const AssetNews({required this.stories, required this.positive, required this.negative, this.top});
+
+  int get neutral => stories - positive - negative;
+
+  factory AssetNews.fromJson(Map<String, dynamic> json) => AssetNews(
+        stories: json['stories'] as int? ?? 0,
+        positive: json['positive'] as int? ?? 0,
+        negative: json['negative'] as int? ?? 0,
+        top: json['top'] == null ? null : TopStory.fromJson(json['top'] as Map<String, dynamic>),
+      );
+}
+
 class AssetPerformance {
   final String symbol;
   final double quantity;
@@ -36,6 +72,9 @@ class AssetPerformance {
   final double changePct;
   final double valueNow;
 
+  /// Missing in reports made before the stories were counted.
+  final AssetNews? news;
+
   const AssetPerformance({
     required this.symbol,
     required this.quantity,
@@ -43,6 +82,7 @@ class AssetPerformance {
     required this.price7dAgo,
     required this.changePct,
     required this.valueNow,
+    this.news,
   });
 
   factory AssetPerformance.fromJson(Map<String, dynamic> json) =>
@@ -53,6 +93,7 @@ class AssetPerformance {
         price7dAgo: (json['price_7d_ago'] as num).toDouble(),
         changePct: (json['change_pct'] as num).toDouble(),
         valueNow: (json['value_now'] as num).toDouble(),
+        news: json['news'] == null ? null : AssetNews.fromJson(json['news'] as Map<String, dynamic>),
       );
 }
 

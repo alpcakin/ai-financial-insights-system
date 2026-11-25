@@ -90,8 +90,10 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
         quantity: quantity,
         purchasePrice: purchasePrice,
       );
+      // A second purchase comes back as the same holding, now at the average cost.
+      final held = state.assets.any((a) => a.id == asset.id);
       state = state.copyWith(
-        assets: [...state.assets, asset],
+        assets: held ? [for (final a in state.assets) a.id == asset.id ? asset : a] : [...state.assets, asset],
         isLoading: false,
       );
     } on PortfolioException catch (e) {

@@ -222,6 +222,35 @@ def test_listings_yahoo_cannot_back_are_refused(yahoo, symbol, info, message):
     assert db.rows("assets", symbol=symbol) == []
 
 
+def _added_by(user_id, count):
+    return [
+        {**catalog_row(f"{user_id.upper()}X{i}", f"{user_id} asset {i}", "stock", None), "added_by": user_id}
+        for i in range(count)
+    ]
+
+
+def test_a_user_adds_at_most_ten_new_assets(yahoo):
+    yahoo.infos["NEW"] = _info("EQUITY", "New Co", "New Co")
+    db = _db(*_added_by("u1", svc.MAX_ADDED_ASSETS))
+    with pytest.raises(HTTPException) as exc:
+        add_to_catalog(db, "u1", "NEW")
+    assert exc.value.status_code == 400
+    assert "at most 10" in exc.value.detail
+    # Refused before asking Yahoo, and nothing was stored.
+    assert yahoo.calls == []
+    assert db.rows("assets", symbol="NEW") == []
+
+
+def test_the_limit_is_per_user_and_counts_only_new_assets(yahoo):
+    yahoo.infos["NEW"] = _info("EQUITY", "New Co", "New Co")
+    db = _db(*_added_by("u1", svc.MAX_ADDED_ASSETS), *_added_by("u2", svc.MAX_ADDED_ASSETS - 1))
+    # An asset already in the catalog is still returned at the limit.
+    assert add_to_catalog(db, "u1", "AAPL")["symbol"] == "AAPL"
+    # u2 has added nine, so the tenth goes in; u1's additions do not count for u2.
+    assert add_to_catalog(db, "u2", "NEW")["symbol"] == "NEW"
+    assert db.rows("assets", symbol="NEW")[0]["added_by"] == "u2"
+
+
 def test_adding_reports_yahoo_failure(yahoo):
     yahoo.infos["NEW"] = ConnectionError("down")
     with pytest.raises(HTTPException) as exc:
@@ -242,8 +271,7 @@ def test_an_added_asset_can_be_held_without_a_category(yahoo):
     yahoo.infos["THYAO.IS"] = _info("EQUITY", "TURK HAVA YOLLARI", "Türk Hava Yollari Anonim Ortakligi")
     db = _db()
     add_to_catalog(db, "u1", "THYAO.IS")
-    with patch("app.services.portfolio_service._get_current_price", return_value=None):
-        add_asset(db, "u1", AddAssetRequest(asset_symbol="thyao.is", quantity=1, purchase_price=1.0))
+    add_asset(db, "u1", AddAssetRequest(asset_symbol="thyao.is", quantity=1, purchase_price=1.0))
     [row] = db.rows("portfolio")
     assert (row["asset_symbol"], row["asset_type"], row["category"]) == ("THYAO.IS", "stock", None)
     assert db.rows("followed_topics") == []

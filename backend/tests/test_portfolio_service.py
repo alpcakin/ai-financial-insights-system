@@ -1,10 +1,8 @@
-import math
 from datetime import date, timedelta
 
 import pytest
-import pandas as pd
 from fastapi import HTTPException
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from app.models.portfolio import AddAssetRequest, UpdateAssetRequest
 from app.services.portfolio_service import add_asset, delete_asset, get_portfolio, get_portfolio_history, update_asset
@@ -23,12 +21,12 @@ ASSET_ROW = {
 }
 
 
-def _hist(prices):
-    return pd.DataFrame({"Close": prices}, index=pd.date_range("2026-04-27", periods=len(prices)))
+def _closes(monkeypatch, closes):
+    """The daily closes Yahoo would give for any symbol, today's being the live price."""
+    monkeypatch.setattr("app.services.quote_service.daily_closes", lambda *args, **kwargs: closes)
 
 
-@patch("app.services.portfolio_service.yf.Tickers")
-def test_get_portfolio_empty(mock_tickers):
+def test_get_portfolio_empty():
     db = make_db({"portfolio": []})
     result = get_portfolio(db, "u1")
     assert result.total_value == 0.0
@@ -37,52 +35,58 @@ def test_get_portfolio_empty(mock_tickers):
     assert result.assets == []
 
 
-@patch("app.services.portfolio_service.yf.Ticker")
-def test_get_portfolio_with_assets(mock_ticker):
-    mock_ticker.return_value.history.return_value = _hist([149.0, 160.0])
+def test_get_portfolio_values_holdings_at_the_live_price_and_todays_change(monkeypatch):
+    _closes(monkeypatch, {"2026-04-27": 149.0, "2026-04-28": 160.0})
     db = make_db({"portfolio": [ASSET_ROW]})
     result = get_portfolio(db, "u1")
-    assert result.total_value == pytest.approx(1600.0, rel=0.01)
-    assert len(result.assets) == 1
+    assert result.total_value == pytest.approx(1600.0)
+    [aapl] = result.assets
+    assert aapl.daily_change == pytest.approx(11.0)
+    assert aapl.daily_change_pct == pytest.approx(7.38, abs=0.01)
+    assert result.total_daily_change == pytest.approx(110.0)
 
 
-@patch("app.services.portfolio_service.yf.Tickers")
-def test_get_portfolio_zero_purchase_price(mock_tickers):
+def test_get_portfolio_zero_purchase_price(monkeypatch):
+    _closes(monkeypatch, {"2026-04-27": 149.0, "2026-04-28": 160.0})
     row = {**ASSET_ROW, "purchase_price": 0.0}
-    mock_tickers.return_value.tickers = {
-        "AAPL": MagicMock(history=MagicMock(return_value=_hist([149.0, 160.0])))
-    }
     db = make_db({"portfolio": [row]})
     result = get_portfolio(db, "u1")
     assert result.total_pnl_pct == 0.0
 
 
-@patch("app.services.portfolio_service.yf.Ticker")
-def test_add_asset_success(mock_ticker):
-    mock_ticker.return_value.history.return_value = _hist([149.0, 155.0])
-    existing_mock = chain_mock([])
-    insert_mock = chain_mock([{**ASSET_ROW}])
+def test_get_portfolio_without_a_price_still_lists_the_holding():
+    db = make_db({"portfolio": [ASSET_ROW]})
+    [aapl] = get_portfolio(db, "u1").assets
+    assert aapl.current_price is None and aapl.current_value is None
+
+
+def test_add_asset_success(monkeypatch):
+    _closes(monkeypatch, {"2026-04-27": 149.0, "2026-04-28": 155.0})
     db = make_db({})
-    db.table.side_effect = [chain_mock(CATALOG), existing_mock, insert_mock, chain_mock([]), chain_mock([])]
+    db.table.side_effect = [chain_mock(CATALOG), chain_mock([]), chain_mock([{**ASSET_ROW}]), chain_mock([]), chain_mock([])]
 
     req = AddAssetRequest(asset_symbol="AAPL", quantity=10, purchase_price=150.0)
     result = add_asset(db, "u1", req)
     assert result.asset_symbol == "AAPL"
+    assert result.current_price == 155.0 and result.daily_change == 6.0
 
 
-@patch("app.services.portfolio_service.yf.Ticker")
-def test_add_asset_duplicate(mock_ticker):
+def test_a_second_purchase_joins_the_holding_at_the_average_cost():
+    held = {**ASSET_ROW, "quantity": 10.0, "purchase_price": 150.0}
+    update = chain_mock([{**held, "quantity": 30.0, "purchase_price": 170.0}])
     db = make_db({})
-    db.table.side_effect = [chain_mock(CATALOG), chain_mock([{"id": "existing"}])]
-    req = AddAssetRequest(asset_symbol="AAPL", quantity=10, purchase_price=150.0)
-    with pytest.raises(HTTPException) as exc:
-        add_asset(db, "u1", req)
-    assert exc.value.status_code == 409
+    db.table.side_effect = [chain_mock(CATALOG), chain_mock([held]), update]
+
+    result = add_asset(db, "u1", AddAssetRequest(asset_symbol="AAPL", quantity=20, purchase_price=180.0))
+
+    # (10 x 150 + 20 x 180) / 30 = 170
+    assert update.update.call_args.args[0] == {"quantity": 30.0, "purchase_price": 170.0}
+    update.eq.assert_called_with("id", "a1")
+    update.insert.assert_not_called()
+    assert result.quantity == 30.0 and result.purchase_price == 170.0
 
 
-@patch("app.services.portfolio_service.yf.Ticker")
-def test_add_asset_yfinance_fails(mock_ticker):
-    mock_ticker.return_value.fast_info.last_price = None
+def test_add_asset_without_a_price():
     db = make_db({})
     db.table.side_effect = [chain_mock(CATALOG), chain_mock([]), chain_mock([{**ASSET_ROW}]), chain_mock([]), chain_mock([])]
     req = AddAssetRequest(asset_symbol="AAPL", quantity=10, purchase_price=150.0)
@@ -90,15 +94,15 @@ def test_add_asset_yfinance_fails(mock_ticker):
     assert result.current_price is None
 
 
-@patch("app.services.portfolio_service.yf.Ticker")
-def test_update_asset_success(mock_ticker):
-    mock_ticker.return_value.history.return_value = _hist([149.0, 155.0])
+def test_update_asset_success(monkeypatch):
+    _closes(monkeypatch, {"2026-04-27": 149.0, "2026-04-28": 155.0})
     updated_row = {**ASSET_ROW, "quantity": 20.0}
     db = make_db({})
     db.table.side_effect = [chain_mock([ASSET_ROW]), chain_mock([updated_row])]
     req = UpdateAssetRequest(quantity=20, purchase_price=150.0)
     result = update_asset(db, "u1", "a1", req)
     assert result.asset_symbol == "AAPL"
+    assert result.current_value == 3100.0
 
 
 def test_update_asset_not_found():
@@ -129,26 +133,6 @@ def test_delete_asset_not_found():
     with pytest.raises(HTTPException) as exc:
         delete_asset(db, "u1", "nonexistent")
     assert exc.value.status_code == 404
-
-
-@patch("app.services.portfolio_service.yf.Ticker")
-def test_current_price_nan(mock_ticker):
-    mock_ticker.return_value.fast_info.last_price = float("nan")
-    db = make_db({})
-    db.table.side_effect = [chain_mock(CATALOG), chain_mock([]), chain_mock([{**ASSET_ROW}]), chain_mock([]), chain_mock([])]
-    req = AddAssetRequest(asset_symbol="AAPL", quantity=10, purchase_price=150.0)
-    result = add_asset(db, "u1", req)
-    assert result.current_price is None
-
-
-@patch("app.services.portfolio_service.yf.Ticker")
-def test_current_price_zero(mock_ticker):
-    mock_ticker.return_value.fast_info.last_price = 0.0
-    db = make_db({})
-    db.table.side_effect = [chain_mock(CATALOG), chain_mock([]), chain_mock([{**ASSET_ROW}]), chain_mock([]), chain_mock([])]
-    req = AddAssetRequest(asset_symbol="AAPL", quantity=10, purchase_price=150.0)
-    result = add_asset(db, "u1", req)
-    assert result.current_price is None
 
 
 # ── Portfolio value over time ────────────────────────────────────────────────

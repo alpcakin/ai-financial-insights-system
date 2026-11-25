@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 #: Catalog type for each Yahoo quoteType a user can add.
 ADDABLE_TYPES = {"EQUITY": "stock", "ETF": "etf", "CRYPTOCURRENCY": "crypto"}
 
+#: New assets one user may bring into the shared catalog. Every catalog asset goes
+#: into everyone's analysis prompt, so one user must not grow it without bound.
+MAX_ADDED_ASSETS = 10
+
 _SYMBOL_RE = re.compile(SYMBOL_PATTERN)
 
 
@@ -132,6 +136,14 @@ def add_to_catalog(db: Client, user_id: str, symbol: str) -> dict:
         raise HTTPException(status.HTTP_409_CONFLICT, blocked)
     if asset is not None:
         return asset_info(asset)
+
+    # Checked before asking Yahoo; an asset already in the catalog never counts.
+    if sum(1 for a in catalog if a.get("added_by") == user_id) >= MAX_ADDED_ASSETS:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"You can add at most {MAX_ADDED_ASSETS} new assets to the catalog. "
+            "Assets already in it can still be added to your portfolio or watchlist.",
+        )
 
     quote, asset_type = _yahoo_listing(symbol)
     same, _ = _catalog_match(catalog, symbol, asset_type, quote.names)

@@ -23,20 +23,20 @@ FETCH_PERIOD = "2mo"
 KEEP_DAYS = 120
 
 
-def daily_closes(symbol: str, asset_type: str) -> dict[str, float]:
-    """Close of each day as ISO date to price. Crypto days are UTC days closed by
-    their last hourly price: Yahoo rounds the daily bars of coins worth a fraction
-    of a cent (DEVELOPMENT_JOURNAL.md 2.92). Prices are not adjusted for dividends,
-    like the prices the app shows."""
+def daily_closes(symbol: str, asset_type: str, period: str = FETCH_PERIOD) -> dict[str, float]:
+    """Close of each day as ISO date to price; today's is the latest price. Crypto
+    days are UTC days closed by their last hourly price: Yahoo rounds the daily bars
+    of coins worth a fraction of a cent (DEVELOPMENT_JOURNAL.md 2.92). Prices are not
+    adjusted for dividends, like the prices the app shows."""
     ticker = yf.Ticker(symbol)
     if asset_type == "crypto":
-        hourly = ticker.history(period=FETCH_PERIOD, interval="1h")["Close"].dropna()
+        hourly = ticker.history(period=period, interval="1h")["Close"].dropna()
         if hourly.empty:
             return {}
         hourly.index = hourly.index.tz_convert("UTC")
         closes = hourly.groupby(hourly.index.date).last()
         return {day.isoformat(): float(price) for day, price in closes.items()}
-    daily = ticker.history(period=FETCH_PERIOD, interval="1d", auto_adjust=False)["Close"].dropna()
+    daily = ticker.history(period=period, interval="1d", auto_adjust=False)["Close"].dropna()
     return {stamp.date().isoformat(): float(price) for stamp, price in daily.items()}
 
 
@@ -53,6 +53,30 @@ def _store(db: Client, symbol: str, closes: dict[str, float]) -> int:
     if rows:
         db.table("asset_closes").upsert(rows, on_conflict="symbol,close_date").execute()
     return len(rows)
+
+
+#: Rows read from asset_closes per request; the server returns at most 1000.
+_PAGE = 1000
+
+
+def read_closes(db: Client, symbols: list[str], since: str, until: str | None = None) -> list[dict]:
+    """The stored closes of these symbols from ``since`` to ``until`` (ISO dates,
+    inclusive), oldest first, read page by page. Ordered by symbol as well as date,
+    so a page boundary inside one day neither skips nor repeats a row."""
+    rows: list[dict] = []
+    while True:
+        query = (
+            db.table("asset_closes")
+            .select("symbol, close_date, price")
+            .in_("symbol", symbols)
+            .gte("close_date", since)
+        )
+        if until:
+            query = query.lte("close_date", until)
+        page = query.order("close_date").order("symbol").range(len(rows), len(rows) + _PAGE - 1).execute().data
+        rows.extend(page)
+        if len(page) < _PAGE:
+            return rows
 
 
 def refresh_closes(db: Client) -> int:

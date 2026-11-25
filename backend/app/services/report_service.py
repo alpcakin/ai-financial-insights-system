@@ -1,10 +1,10 @@
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, time, timedelta, timezone
 
-import yfinance as yf
 from supabase import Client
+
+from app.services.price_history_service import read_closes
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,28 @@ def report_window(sunday: date) -> tuple[datetime, datetime]:
     return start, end
 
 
+def _asset_news(articles: list[dict], symbol: str) -> dict:
+    """What the week's stories in the user's feed said about one asset, read from
+    the stored analyses: how many touched it, in which direction, and the strongest.
+    The report makes no AI call of its own, so its cost does not grow with users."""
+    impacts = [(a, i) for a in articles for i in (a.get("asset_impacts") or []) if i.get("symbol") == symbol]
+    top = max(impacts, key=lambda pair: (pair[1].get("severity") or 0, pair[0].get("published_at") or ""), default=None)
+    return {
+        "stories": len(impacts),
+        "positive": sum(1 for _, i in impacts if i.get("impact") == "positive"),
+        "negative": sum(1 for _, i in impacts if i.get("impact") == "negative"),
+        "top": None if top is None else {
+            "id": top[0].get("id"),
+            "title": top[0].get("title"),
+            "impact": top[1].get("impact"),
+            "severity": top[1].get("severity"),
+        },
+    }
+
+
 def generate_weekly_report(db: Client, user_id: str, sunday: date) -> dict:
+    """The user's report for the week ending ``sunday``. Prices come from the shared
+    asset_closes table, which report_tasks refreshes once for all reports."""
     period_end = sunday
     period_start = period_end - timedelta(days=7)
     window_start, window_end = report_window(sunday)
@@ -54,7 +75,10 @@ def generate_weekly_report(db: Client, user_id: str, sunday: date) -> dict:
 
     feed_result = (
         db.table("user_news_feed")
-        .select("articles(id, title, source, published_at), article_analyses(severity, sentiment_label, summary)")
+        .select(
+            "articles(id, title, source, published_at), "
+            "article_analyses(severity, sentiment_label, summary, asset_impacts)"
+        )
         .eq("user_id", user_id)
         .gte("created_at", window_start.isoformat())
         .lt("created_at", window_end.isoformat())
@@ -89,53 +113,38 @@ def generate_weekly_report(db: Client, user_id: str, sunday: date) -> dict:
         .execute()
     )
 
-    def _fetch_asset_history(asset: dict) -> dict | None:
-        symbol = asset["asset_symbol"]
-        quantity = float(asset["quantity"])
-        try:
-            # The last close on or before each Sunday: Friday to Friday for stocks,
-            # Sunday to Sunday for crypto. A late report still uses that week's prices.
-            hist = yf.Ticker(symbol).history(
-                start=period_start - timedelta(days=7), end=period_end + timedelta(days=1),
-            )
-            if hist.empty:
-                return None
-            closes = [(ts.date(), float(close)) for ts, close in hist["Close"].items()]
-            before = [close for day, close in closes if day <= period_start]
-            if not before or closes[-1][0] <= period_start:
-                return None
-            price_now = closes[-1][1]
-            price_7d_ago = before[-1]
-            if price_7d_ago == 0:
-                return None
-            change_pct = (price_now - price_7d_ago) / price_7d_ago * 100
-            return {
-                "symbol": symbol,
-                "quantity": quantity,
-                "price_now": round(price_now, 4),
-                "price_7d_ago": round(price_7d_ago, 4),
-                "change_pct": round(change_pct, 2),
-                "value_now": round(price_now * quantity, 4),
-                "value_7d_ago": price_7d_ago * quantity,
-            }
-        except Exception:
-            logger.warning("yfinance error for %s, skipping", symbol)
-            return None
-
     assets = portfolio_result.data or []
+    series: dict[str, list[tuple[str, float]]] = {}
+    if assets:
+        since, until = str(period_start - timedelta(days=7)), str(period_end)
+        for row in read_closes(db, [a["asset_symbol"] for a in assets], since, until):
+            series.setdefault(row["symbol"], []).append((row["close_date"], float(row["price"])))
+
     portfolio_performance = []
     total_value_now = 0.0
     total_value_7d_ago = 0.0
-
-    if assets:
-        with ThreadPoolExecutor(max_workers=min(len(assets), 10)) as executor:
-            futures = {executor.submit(_fetch_asset_history, a): a for a in assets}
-            for future in as_completed(futures):
-                entry = future.result()
-                if entry:
-                    total_value_now += entry["value_now"]
-                    total_value_7d_ago += entry.pop("value_7d_ago")
-                    portfolio_performance.append(entry)
+    for asset in assets:
+        symbol = asset["asset_symbol"]
+        closes = series.get(symbol, [])
+        # The last close on or before each Sunday: Friday to Friday for stocks,
+        # Sunday to Sunday for crypto. A late report still uses that week's prices.
+        before = [price for day, price in closes if day <= str(period_start)]
+        if not before or closes[-1][0] <= str(period_start):
+            continue
+        quantity = float(asset["quantity"])
+        price_now, price_7d_ago = closes[-1][1], before[-1]
+        total_value_now += price_now * quantity
+        total_value_7d_ago += price_7d_ago * quantity
+        # Prices stay unrounded: a coin worth a fraction of a cent would read 0.
+        portfolio_performance.append({
+            "symbol": symbol,
+            "quantity": quantity,
+            "price_now": price_now,
+            "price_7d_ago": price_7d_ago,
+            "change_pct": round((price_now - price_7d_ago) / price_7d_ago * 100, 2),
+            "value_now": round(price_now * quantity, 4),
+            "news": _asset_news(articles_raw, symbol),
+        })
 
     if total_value_7d_ago == 0:
         total_change_pct = 0.0

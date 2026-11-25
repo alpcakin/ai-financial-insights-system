@@ -112,6 +112,14 @@ def snap_topics_http():
 
 
 @pytest.fixture(autouse=True)
+def _no_live_quotes(monkeypatch):
+    """No test reaches Yahoo for a live price; a test that needs one sets it."""
+    from app.services import quote_service
+    quote_service.clear()
+    monkeypatch.setattr(quote_service, "daily_closes", lambda *args, **kwargs: {})
+
+
+@pytest.fixture(autouse=True)
 def _reset_rate_limits():
     for limiter in (
         login_limiter, email_limiter, source_test_limiter, model_test_limiter, asset_search_limiter,
