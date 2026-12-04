@@ -101,6 +101,19 @@ ALTER TABLE articles ADD COLUMN changes_pending_since TIMESTAMPTZ;
 CREATE INDEX idx_articles_changes_pending ON articles (changes_pending_since)
     WHERE changes_pending_since IS NOT NULL;
 
+-- The live database had TON-USD renamed by hand before this migration
+-- (DEVELOPMENT_JOURNAL.md 2.70). A fresh one still has 026's TON-USD, so it gets
+-- the same rename here, or the Toncoin record below has no asset to point to.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM assets WHERE symbol = 'TON-USD')
+        AND NOT EXISTS (SELECT 1 FROM assets WHERE symbol = 'GRAM-USD' OR 'GRAM-USD' = ANY (previous_symbols))
+    THEN
+        PERFORM rename_asset('TON-USD', 'GRAM-USD', 'Toncoin', 'Gram (prev. Toncoin) USD');
+    END IF;
+END;
+$$;
+
 INSERT INTO company_changes (
     asset_symbol, kind, party, new_name, status, announced_on, effective_on, keywords, sources, recorded_by
 )
