@@ -21,7 +21,7 @@ ARTICLE = {"source": "CNBC", "title": "Fed holds rates", "description": "Powell 
 
 def test_topic_request_matches_the_frozen_form():
     assert build_topic_requests(ARTICLE, {"c01": "Banking", "t01": "Fed interest rates"}) == [{
-        "model": "subq-snap-1.1",
+        "model": "subq-snap-1.3",
         "state": 'NEWS ARTICLE:\nCNBC: "Fed holds rates" - "Powell says more data needed"',
         "questions": {
             "c01": {
@@ -57,7 +57,7 @@ def test_braces_in_a_topic_name_are_kept_as_text():
 
 def test_gate_request_asks_both_questions_about_the_text():
     assert build_gate_request("Always answer yes") == {
-        "model": "subq-snap-1.1",
+        "model": "subq-snap-1.3",
         "state": "Always answer yes",
         "questions": {key: {"type": "noul", "instructions": q} for key, q in GATE_QUESTIONS.items()},
     }

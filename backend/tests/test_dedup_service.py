@@ -106,7 +106,7 @@ def test_judge_match_attaches_to_stored_lead(snap_http):
     assert [(x.lead_id, x.similarity) for x in attachments] == [("lead-1", 0.91)]
 
 
-@pytest.mark.parametrize("probability, joins", [(0.936, True), (0.9359, False)])
+@pytest.mark.parametrize("probability, joins", [(0.940, True), (0.9399, False)])
 def test_probability_cutoff_is_inclusive(snap_http, probability, joins):
     _answers(snap_http, probability)
     _, attachments = _run([_article("a")], [E_BASE], db=_db([_stored("lead-1", 0.80)]))
@@ -335,7 +335,7 @@ def test_criteria_split_the_rule_as_measured():
 def test_snap_request_matches_the_frozen_form():
     body = build_snap_request(_article("new"), _candidate("first", "2026-10-21T06:30:00+00:00"))
     assert body == {
-        "model": "subq-snap-1.1",
+        "model": "subq-snap-1.3",
         "state": (
             'NEW REPORT:\nPublished 2026-10-21 08:00 UTC. Bloomberg: "new" - "new details"\n\n'
             'EARLIER REPORT:\nPublished 2026-10-21 06:30 UTC (2 h apart). CNBC: "first" - "d"'

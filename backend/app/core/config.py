@@ -38,11 +38,11 @@ class Settings(BaseSettings):
     dedup_candidate_threshold: float = 0.50
     dedup_window_hours: int = 48
     subq_api_key: str = ""
-    snap_model: str = "subq-snap-1.1"
-    dedup_match_probability: float = 0.936
+    snap_model: str = "subq-snap-1.3"
+    dedup_match_probability: float = 0.940
     # Topic matching (app.services.topic_matching): a category or user topic
     # matches a story when Snap's probability reaches this. Chosen by the author
-    # on the topic test, where it kept recall at 0.92-0.95 (journal 2.71).
+    # on the topic test with Snap 1.1 (journal 2.71), rescored with 1.3 in 2.104.
     topic_match_threshold: float = 0.5
 
     # Company changes (app.services.company_changes): the model that reads package
