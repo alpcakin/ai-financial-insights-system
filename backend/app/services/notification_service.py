@@ -59,6 +59,12 @@ def send_push(fcm_token: str, title: str, body: str, data: dict[str, str] | None
         return False
 
 
+def register_fcm_token(db: Client, user: dict, fcm_token: str) -> None:
+    prefs = user.get("notification_preferences") or {}
+    prefs["fcm_token"] = fcm_token
+    db.table("users").update({"notification_preferences": prefs}).eq("id", user["id"]).execute()
+
+
 def _push_preferences(db: Client, user_ids: set[str], preference_key: str) -> dict[str, dict]:
     """Preferences of the users with a push token who have not turned off this
     alert type ("impact_alerts" or "volatility_alerts"). The alert rows are

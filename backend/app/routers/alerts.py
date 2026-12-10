@@ -17,6 +17,7 @@ from app.services.alert_service import (
     mark_alerts_read,
     set_alert_setting,
 )
+from app.services.notification_service import register_fcm_token
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -68,16 +69,10 @@ def mark_all_read(
 
 
 @router.post("/register-token")
-def register_fcm_token(
+def register_token(
     body: RegisterTokenRequest,
     current_user: dict = Depends(get_current_user),
     db=Depends(get_db),
 ):
-    prefs = current_user.get("notification_preferences") or {}
-    prefs["fcm_token"] = body.fcm_token
-
-    db.table("users").update(
-        {"notification_preferences": prefs}
-    ).eq("id", current_user["id"]).execute()
-
+    register_fcm_token(db, current_user, body.fcm_token)
     return {"status": "ok"}

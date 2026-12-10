@@ -576,3 +576,18 @@ def test_impact_alert_level_choice_defaults_to_high():
     with patch("app.services.alert_service.notify_alert_with_token") as notify:
         assert generate_impact_alerts(db, "article-1", {"u1"}, _SEVERE, ai_provider="openai") == 1
     notify.assert_called_once()
+
+
+def test_register_token_keeps_other_preferences():
+    from app.models.alert import RegisterTokenRequest
+    from app.routers.alerts import register_token
+
+    db = MagicMock()
+    user = {"id": "u1", "notification_preferences": {"impact_alerts": True}}
+
+    assert register_token(RegisterTokenRequest(fcm_token="tok"), user, db) == {"status": "ok"}
+    db.table.assert_called_with("users")
+    db.table.return_value.update.assert_called_once_with(
+        {"notification_preferences": {"impact_alerts": True, "fcm_token": "tok"}}
+    )
+    db.table.return_value.update.return_value.eq.assert_called_once_with("id", "u1")
