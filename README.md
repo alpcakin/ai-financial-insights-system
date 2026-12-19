@@ -110,6 +110,17 @@ To run it, set `USER_KEY_ENCRYPTION_KEY` and `MANUAL_CHECK_INTERVAL_MINUTES` (se
 
 ### Backend
 
+With Docker, from the repository root:
+
+```bash
+cp backend/.env.example backend/.env   # Fill in your API keys
+docker compose up --build
+```
+
+The compose file mounts `backend/firebase-service-account.json` into the container, so place it there first; push notifications need it. The image runs a single uvicorn worker because the scheduled jobs run inside the app.
+
+Without Docker (Python 3.12):
+
 ```bash
 cd backend
 python3.12 -m venv .venv
