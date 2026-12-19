@@ -1,4 +1,4 @@
-from app.services.ai.base import AIProvider
+from app.services.ai.base import AIProvider, Completion, token_count
 
 
 class ClaudeRefusal(Exception):
@@ -13,7 +13,8 @@ class ClaudeProvider(AIProvider):
     models; ``effort`` keeps it short for a task this small, and is left out
     for a user's model, which may be older and reject it. There is no
     schema-free JSON mode, so the shared prompt's "respond only with JSON"
-    rule is what keeps the output parseable.
+    rule is what keeps the output parseable. The fixed part is its own block with
+    a cache marker; a prompt below the model's minimum is simply not cached.
 
     The SDK already retries rate limits and server errors with backoff, so
     ``is_transient`` keeps its default.
@@ -44,16 +45,30 @@ class ClaudeProvider(AIProvider):
             self._client = anthropic.Anthropic(api_key=self._api_key, timeout=self._timeout)
         return self._client
 
-    def complete(self, system_prompt: str, user_prompt: str) -> str:
+    def complete(self, system_prompt: str, fixed_prompt: str, story_prompt: str) -> Completion:
         response = self._get_client().messages.create(
             model=self.model,
             max_tokens=self._max_tokens,
             system=system_prompt,
             **({"output_config": {"effort": self._effort}} if self._effort else {}),
-            messages=[{"role": "user", "content": user_prompt}],
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": fixed_prompt, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": story_prompt},
+            ]}],
         )
         if response.stop_reason == "refusal":
             category = getattr(response.stop_details, "category", None)
             raise ClaudeRefusal(f"model declined the request (category: {category})")
         # Thinking blocks come before the answer, so pick text blocks by type.
-        return "".join(block.text for block in response.content if block.type == "text").strip()
+        text = "".join(block.text for block in response.content if block.type == "text").strip()
+        usage = response.usage
+        # Claude's input_tokens leaves out the cached part, the other vendors count it.
+        fresh = token_count(getattr(usage, "input_tokens", None))
+        read = token_count(getattr(usage, "cache_read_input_tokens", None))
+        written = token_count(getattr(usage, "cache_creation_input_tokens", None))
+        return Completion(
+            text=text,
+            input_tokens=None if fresh is None else fresh + (read or 0) + (written or 0),
+            output_tokens=token_count(getattr(usage, "output_tokens", None)),
+            cached_tokens=read,
+        )

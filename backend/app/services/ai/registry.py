@@ -94,6 +94,7 @@ def build_registry(settings) -> ProviderRegistry:
             api_key=settings.openai_api_key,
             reasoning_effort=settings.openai_reasoning_effort or None,
             timeout=settings.ai_request_timeout_seconds,
+            fixed_role="developer",
         ))
 
     if settings.gemini_api_key:

@@ -73,6 +73,8 @@ def test_build_registry_enables_only_configured_keys():
     assert openai.model == "gpt-6-luna"
     assert openai.display_name == "GPT"
     assert openai._reasoning_effort == "low"
+    # The measured layout for Luna's cache (2.115).
+    assert openai._fixed_role == "developer"
 
 
 def test_build_registry_empty_effort_falls_back_to_temperature():
@@ -141,16 +143,34 @@ def test_openai_compatible_calls_chat_completions_with_json_mode():
     ]
     provider._client = client
 
-    out = provider.complete("sys", "user")
+    out = provider.complete("sys", "fixed", "story")
 
-    assert out == '{"a": 1}'
+    assert out.text == '{"a": 1}'
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["model"] == "gpt-4o-mini"
     assert kwargs["response_format"] == {"type": "json_object"}
-    assert kwargs["messages"][0] == {"role": "system", "content": "sys"}
-    assert kwargs["messages"][1] == {"role": "user", "content": "user"}
+    assert kwargs["messages"] == [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "fixedstory"},
+    ]
     assert kwargs["temperature"] == 0.3
     assert "reasoning_effort" not in kwargs
+
+
+def test_openai_compatible_with_a_fixed_role_sends_the_fixed_part_as_its_own_message():
+    provider = OpenAICompatibleProvider("openai", "GPT", "gpt-6-luna", api_key="k", fixed_role="developer")
+    client = MagicMock()
+    client.chat.completions.create.return_value.choices = [MagicMock(message=MagicMock(content="{}"))]
+    provider._client = client
+
+    provider.complete("sys", "fixed", "story")
+
+    assert client.chat.completions.create.call_args.kwargs["messages"] == [
+        {"role": "developer", "content": "sys"},
+        {"role": "developer", "content": "fixed"},
+        {"role": "user", "content": "story"},
+    ]
+    assert "prompt_cache_key" not in client.chat.completions.create.call_args.kwargs
 
 
 def test_openai_compatible_sends_reasoning_effort_instead_of_temperature():
@@ -159,7 +179,7 @@ def test_openai_compatible_sends_reasoning_effort_instead_of_temperature():
     client.chat.completions.create.return_value.choices = [MagicMock(message=MagicMock(content="{}"))]
     provider._client = client
 
-    provider.complete("sys", "user")
+    provider.complete("sys", "fixed", "story")
 
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["reasoning_effort"] == "low"
@@ -179,9 +199,37 @@ def test_openai_compatible_sends_no_sampling_setting_when_both_are_none():
     client = MagicMock()
     client.chat.completions.create.return_value.choices = [MagicMock(message=MagicMock(content="{}"))]
     provider._client = client
-    provider.complete("s", "u")
+    provider.complete("s", "f", "t")
     kwargs = client.chat.completions.create.call_args.kwargs
     assert "temperature" not in kwargs and "reasoning_effort" not in kwargs
+
+
+def test_openai_compatible_reports_token_counts():
+    provider = OpenAICompatibleProvider("openai", "GPT", "gpt-4o-mini", api_key="k")
+    client = MagicMock()
+    response = client.chat.completions.create.return_value
+    response.choices = [MagicMock(message=MagicMock(content="{}"))]
+    response.usage = SimpleNamespace(
+        prompt_tokens=2000, completion_tokens=300, prompt_tokens_details=SimpleNamespace(cached_tokens=1024),
+    )
+    provider._client = client
+
+    out = provider.complete("s", "f", "t")
+
+    assert (out.input_tokens, out.output_tokens, out.cached_tokens) == (2000, 300, 1024)
+
+
+def test_openai_compatible_leaves_counts_empty_when_an_endpoint_sends_no_usage():
+    provider = OpenAICompatibleProvider("u", "U", "m", api_key="k", temperature=None)
+    client = MagicMock()
+    response = client.chat.completions.create.return_value
+    response.choices = [MagicMock(message=MagicMock(content="{}"))]
+    response.usage = None
+    provider._client = client
+
+    out = provider.complete("s", "f", "t")
+
+    assert (out.input_tokens, out.output_tokens, out.cached_tokens) == (None, None, None)
 
 
 def test_openai_compatible_handles_empty_content():
@@ -189,7 +237,7 @@ def test_openai_compatible_handles_empty_content():
     client = MagicMock()
     client.chat.completions.create.return_value.choices = [MagicMock(message=MagicMock(content=None))]
     provider._client = client
-    assert provider.complete("s", "u") == ""
+    assert provider.complete("s", "f", "t").text == ""
 
 
 # ── Gemini transport ─────────────────────────────────────────────────────────
@@ -208,17 +256,40 @@ def test_gemini_calls_generate_content_with_json_mime():
     provider._client = client
 
     with patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types}):
-        out = provider.complete("sys", "user")
+        out = provider.complete("sys", "fixed", "story")
 
-    assert out == '{"b": 2}'
+    assert out.text == '{"b": 2}'
     kwargs = client.models.generate_content.call_args.kwargs
     assert kwargs["model"] == "gemini-3.8-flash"
-    assert kwargs["contents"] == "user"
+    assert kwargs["contents"] == "fixedstory"
     assert kwargs["config"]["system_instruction"] == "sys"
     assert kwargs["config"]["response_mime_type"] == "application/json"
     assert kwargs["config"]["thinking_config"] is None
     # The measured setting (journal 2.58) and Google's recommendation for Gemini 3.
     assert kwargs["config"]["temperature"] == 1.0
+
+
+def test_gemini_counts_thinking_as_output():
+    fake_types = types.ModuleType("google.genai.types")
+    fake_types.GenerateContentConfig = MagicMock(side_effect=lambda **kw: kw)
+    fake_genai = types.ModuleType("google.genai")
+    fake_genai.types = fake_types
+    fake_google = types.ModuleType("google")
+    fake_google.genai = fake_genai
+
+    provider = GeminiProvider(api_key="k", model="gemini-3.8-flash")
+    client = MagicMock()
+    response = client.models.generate_content.return_value
+    response.text = "{}"
+    response.usage_metadata = SimpleNamespace(
+        prompt_token_count=1800, candidates_token_count=200, thoughts_token_count=500, cached_content_token_count=None,
+    )
+    provider._client = client
+
+    with patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types}):
+        out = provider.complete("s", "f", "t")
+
+    assert (out.input_tokens, out.output_tokens, out.cached_tokens) == (1800, 700, None)
 
 
 def test_gemini_sends_thinking_level():
@@ -236,7 +307,7 @@ def test_gemini_sends_thinking_level():
     provider._client = client
 
     with patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types}):
-        provider.complete("sys", "user")
+        provider.complete("sys", "fixed", "story")
 
     config = client.models.generate_content.call_args.kwargs["config"]
     assert config["thinking_config"] == {"thinking_level": "low"}
@@ -290,11 +361,11 @@ def test_gemini_defaults():
 
 # ── Claude transport ─────────────────────────────────────────────────────────
 
-def _claude_with_response(content, stop_reason="end_turn", stop_details=None):
+def _claude_with_response(content, stop_reason="end_turn", stop_details=None, usage=None):
     provider = ClaudeProvider(api_key="k", model="claude-haiku-5-5")
     client = MagicMock()
     client.messages.create.return_value = SimpleNamespace(
-        content=content, stop_reason=stop_reason, stop_details=stop_details,
+        content=content, stop_reason=stop_reason, stop_details=stop_details, usage=usage,
     )
     provider._client = client
     return provider, client
@@ -303,13 +374,16 @@ def _claude_with_response(content, stop_reason="end_turn", stop_details=None):
 def test_claude_sends_system_prompt_and_low_effort_without_temperature():
     provider, client = _claude_with_response([SimpleNamespace(type="text", text=' {"c": 3} ')])
 
-    out = provider.complete("sys", "user")
+    out = provider.complete("sys", "fixed", "story")
 
-    assert out == '{"c": 3}'
+    assert out.text == '{"c": 3}'
     kwargs = client.messages.create.call_args.kwargs
     assert kwargs["model"] == "claude-haiku-5-5"
     assert kwargs["system"] == "sys"
-    assert kwargs["messages"] == [{"role": "user", "content": "user"}]
+    assert kwargs["messages"] == [{"role": "user", "content": [
+        {"type": "text", "text": "fixed", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "story"},
+    ]}]
     assert kwargs["output_config"] == {"effort": "low"}
     assert kwargs["max_tokens"] == 4096
     assert "temperature" not in kwargs
@@ -320,7 +394,18 @@ def test_claude_skips_thinking_blocks():
         SimpleNamespace(type="thinking", thinking="", signature="sig"),
         SimpleNamespace(type="text", text='{"d": 4}'),
     ])
-    assert provider.complete("s", "u") == '{"d": 4}'
+    assert provider.complete("s", "f", "t").text == '{"d": 4}'
+
+
+def test_claude_counts_cached_and_cache_written_tokens_as_input():
+    usage = SimpleNamespace(
+        input_tokens=100, output_tokens=40, cache_read_input_tokens=1500, cache_creation_input_tokens=0,
+    )
+    provider, _ = _claude_with_response([SimpleNamespace(type="text", text="{}")], usage=usage)
+
+    out = provider.complete("s", "f", "t")
+
+    assert (out.input_tokens, out.output_tokens, out.cached_tokens) == (1600, 40, 1500)
 
 
 def test_claude_refusal_is_raised_and_not_retried():
@@ -328,7 +413,7 @@ def test_claude_refusal_is_raised_and_not_retried():
         [], stop_reason="refusal", stop_details=SimpleNamespace(category="cyber"),
     )
     with pytest.raises(ClaudeRefusal, match="cyber"):
-        provider.complete("s", "u")
+        provider.complete("s", "f", "t")
     assert not provider.is_transient(ClaudeRefusal("x"))
 
 

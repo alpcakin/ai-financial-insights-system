@@ -76,6 +76,13 @@ def test_a_users_models_keep_their_own_default_sampling():
     assert build_provider("id", "claude", "m", "L", SECRET)._effort is None
 
 
+def test_a_users_openai_key_gets_its_own_fixed_message_and_a_custom_address_one_message():
+    # The system role works on every OpenAI chat model; some compatible servers
+    # reject a second system message (2.115).
+    assert build_provider("id", "openai", "m", "L", SECRET)._fixed_role == "system"
+    assert build_provider("id", "compatible", "m", "L", SECRET, "https://x.test/v1")._fixed_role is None
+
+
 def test_only_a_custom_address_goes_through_the_guarded_transport():
     assert build_provider("id", "openai", "m", "L", SECRET)._http_client is None
     client = build_provider("id", "compatible", "m", "L", SECRET, "https://x.test/v1")._http_client
@@ -89,7 +96,7 @@ def test_a_custom_address_that_turns_private_gets_no_key(monkeypatch):
     monkeypatch.setattr("httpx.HTTPTransport.handle_request", sent)
     provider = build_provider("id", "compatible", "m", "L", SECRET, "https://x.test/v1")
     with pytest.raises(Exception):
-        provider.complete("s", "u")
+        provider.complete("s", "f", "t")
     sent.assert_not_called()
 
 
@@ -157,7 +164,7 @@ def test_the_openai_sdk_works_through_the_guarded_transport_and_sends_the_key(mo
     try:
         port = server.server_address[1]
         provider = build_provider("id", "compatible", "my-model", "L", SECRET, f"http://models.test:{port}/v1")
-        assert provider.complete("system", "user") == '{"level":"low"}'
+        assert provider.complete("system", "fixed", "story").text == '{"level":"low"}'
     finally:
         server.shutdown()
 

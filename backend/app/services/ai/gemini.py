@@ -1,6 +1,6 @@
 import httpx
 
-from app.services.ai.base import AIProvider
+from app.services.ai.base import AIProvider, Completion, token_count
 
 
 class GeminiProvider(AIProvider):
@@ -8,6 +8,7 @@ class GeminiProvider(AIProvider):
 
     Temperature stays at the API default of 1.0: Google recommends it for Gemini 3,
     lower values can make the model loop or reason worse, and 1.0 is what was measured.
+    Gemini caches on its own; the prompt is joined as it was measured in 2.115.
     """
 
     def __init__(
@@ -40,13 +41,13 @@ class GeminiProvider(AIProvider):
             )
         return self._client
 
-    def complete(self, system_prompt: str, user_prompt: str) -> str:
+    def complete(self, system_prompt: str, fixed_prompt: str, story_prompt: str) -> Completion:
         from google.genai import types
 
         thinking = types.ThinkingConfig(thinking_level=self._thinking_level) if self._thinking_level else None
         response = self._get_client().models.generate_content(
             model=self.model,
-            contents=user_prompt,
+            contents=fixed_prompt + story_prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
                 temperature=self._temperature,
@@ -54,7 +55,15 @@ class GeminiProvider(AIProvider):
                 thinking_config=thinking,
             ),
         )
-        return (response.text or "").strip()
+        usage = response.usage_metadata
+        answer = token_count(getattr(usage, "candidates_token_count", None))
+        thoughts = token_count(getattr(usage, "thoughts_token_count", None))
+        return Completion(
+            text=(response.text or "").strip(),
+            input_tokens=token_count(getattr(usage, "prompt_token_count", None)),
+            output_tokens=None if answer is None else answer + (thoughts or 0),
+            cached_tokens=token_count(getattr(usage, "cached_content_token_count", None)),
+        )
 
     def is_transient(self, error: Exception) -> bool:
         from google.genai import errors

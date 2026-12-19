@@ -11,6 +11,22 @@ class ProviderInfo:
     model: str
 
 
+@dataclass(frozen=True)
+class Completion:
+    """A model's raw answer and what the call used. ``input_tokens`` counts the
+    whole prompt, cached part included; ``output_tokens`` counts thinking too, as
+    every vendor bills it. A count is None when the endpoint does not report it."""
+
+    text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cached_tokens: int | None = None
+
+
+def token_count(value) -> int | None:
+    return value if isinstance(value, int) else None
+
+
 class AIProvider(ABC):
     """One vendor-specific way of turning a prompt into a JSON string.
 
@@ -34,8 +50,11 @@ class AIProvider(ABC):
         self.model = model
 
     @abstractmethod
-    def complete(self, system_prompt: str, user_prompt: str) -> str:
-        """Send the prompts to the model and return the raw response text.
+    def complete(self, system_prompt: str, fixed_prompt: str, story_prompt: str) -> Completion:
+        """Send the prompts to the model and return the raw response text with its token counts.
+
+        ``fixed_prompt`` is the same for every story and comes first so the vendor
+        can cache it; ``story_prompt`` follows it.
 
         The text is expected to be a JSON object. Implementations should
         enable the vendor's JSON mode when one exists but must not parse or

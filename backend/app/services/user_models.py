@@ -26,8 +26,10 @@ def build_provider(name: str, kind: str, model: str, label: str, api_key: str, b
     """``name`` is what the analysis is stored under: the model's id."""
     timeout = settings.ai_request_timeout_seconds
     if kind == "openai":
+        # system, not developer: every OpenAI chat model accepts it.
         provider = OpenAICompatibleProvider(
             name=name, display_name=label, model=model, api_key=api_key, temperature=None, timeout=timeout,
+            fixed_role="system",
         )
     elif kind == "compatible":
         provider = OpenAICompatibleProvider(

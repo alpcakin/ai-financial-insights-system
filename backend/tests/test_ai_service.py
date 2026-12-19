@@ -14,12 +14,15 @@ from app.services.ai_service import (
     _validate_response,
     analyze_article,
     analyze_article_all,
-    build_user_prompt,
+    build_prompt,
     qualifies,
 )
 from tests.conftest import FakeProvider
 
 ASSET_POOL = {"AAPL": "Apple Inc.", "MSFT": "Microsoft Corporation"}
+
+#: The single-report prompt in the order of 2.115, joined. A change invalidates that measurement.
+NEW_ORDER_SHA = "a82dd985abad3a53d8fa800f19c80008380ac972c2b01b731c2a6df509a2c3cf"
 
 VALID_RESPONSE = {
     "summary": "Test summary",
@@ -38,12 +41,20 @@ VALID_RESPONSE = {
 }
 
 
+def _single_text(*args, **kwargs) -> str:
+    """The prompt in the single-text order measured before 2.115, rebuilt from its two
+    parts, so the hashes below still tie the words to 2.58, 2.69 and 2.71."""
+    fixed, story = build_prompt(*args, **kwargs)
+    instructions, assets = fixed.split("\n\nACTIVE ASSETS IN SYSTEM", 1)
+    return f"{story}\n\nACTIVE ASSETS IN SYSTEM{assets}\n\n{instructions}\n"
+
+
 def _asset(**overrides):
     return {"symbol": "AAPL", "impact": "positive", "relevance": "subject", "level": "medium", "reason": "x", **overrides}
 
 
 def test_prompt_contains_article_and_pools():
-    prompt = build_user_prompt("Apple beats", "Strong quarter", ASSET_POOL)
+    prompt = _single_text("Apple beats", "Strong quarter", ASSET_POOL)
     assert "Apple beats" in prompt
     assert '{"AAPL": "Apple Inc.", "MSFT": "Microsoft Corporation"}' in prompt
     assert "CATEGORY" not in prompt and "categories" not in prompt
@@ -66,21 +77,44 @@ def _with_categories(prompt: str) -> str:
 def test_prompt_is_the_frozen_text():
     # P2 of DEVELOPMENT_JOURNAL.md 2.58 with asset names (2.69) and without the
     # category list (2.71). A change here invalidates the measurements of this text.
-    prompt = build_user_prompt("T", "D", {"AAPL": "Apple Inc."})
+    prompt = _single_text("T", "D", {"AAPL": "Apple Inc."})
     assert hashlib.sha256(prompt.encode()).hexdigest() == (
         "0975bb4b59aef1605b377f34a6fb03b622a80ef6836eac083f09fdfead963bea"
     )
 
 
+def test_prompt_is_the_order_2_115_measured():
+    # The same words as above, fixed part first and the story last (2.115).
+    fixed, story = build_prompt("T", "D", {"AAPL": "Apple Inc."})
+    assert fixed.startswith("First answer these questions about the article:")
+    assert fixed.endswith('ACTIVE ASSETS IN SYSTEM (symbol: name):\n{"AAPL": "Apple Inc."}')
+    assert story == 'ARTICLE:\nTitle: "T"\nDescription: "D"'
+    assert hashlib.sha256((fixed + story).encode()).hexdigest() == NEW_ORDER_SHA
+
+
+def test_the_fixed_part_holds_nothing_from_the_story():
+    reports = [{"source": "CNBC", "title": "Apple tops", "description": "iPhone"}]
+    fixed, story = build_prompt("Apple beats", "Strong quarter", ASSET_POOL, reports, ["Wiz: acquired."])
+    assert fixed == build_prompt("Other", "Story", ASSET_POOL)[0]
+    for text in ("Apple beats", "Strong quarter", "Apple tops", "Wiz: acquired.", "OTHER REPORTS", "BACKGROUND"):
+        assert text in story and text not in fixed
+
+
+def test_a_users_topics_sit_in_their_fixed_part():
+    fixed, story = build_prompt("T", "D", ASSET_POOL, topics={"t1": "New York"})
+    assert fixed.endswith('TOPICS THE READER FOLLOWS (key: name):\n{"t1": "New York"}')
+    assert "TOPICS" not in story
+
+
 def test_prompt_differs_from_the_2_69_text_only_in_the_category_parts():
-    prompt = _with_categories(build_user_prompt("T", "D", {"AAPL": "Apple Inc."}))
+    prompt = _with_categories(_single_text("T", "D", {"AAPL": "Apple Inc."}))
     assert hashlib.sha256(prompt.encode()).hexdigest() == (
         "ecd9257ad829b30dc97b19132bfb9990a5e1ba55e0b1b5f914968fb78cc63e85"
     )
 
 
 def test_prompt_differs_from_the_2_58_text_only_in_the_asset_list_and_categories():
-    prompt = _with_categories(build_user_prompt("T", "D", {"AAPL": "Apple Inc."}))
+    prompt = _with_categories(_single_text("T", "D", {"AAPL": "Apple Inc."}))
     before = prompt.replace(
         'ACTIVE ASSETS IN SYSTEM (symbol: name):\n{"AAPL": "Apple Inc."}',
         'ACTIVE ASSETS IN SYSTEM:\n["AAPL"]',
@@ -91,7 +125,7 @@ def test_prompt_differs_from_the_2_58_text_only_in_the_asset_list_and_categories
 
 
 def test_prompt_lists_other_reports_of_the_same_event():
-    prompt = build_user_prompt("Apple beats", "Strong quarter", ASSET_POOL, [
+    prompt = _single_text("Apple beats", "Strong quarter", ASSET_POOL, [
         {"source": "CNBC", "title": "Apple tops forecasts", "description": "iPhone sales up"},
     ])
     assert 'OTHER REPORTS OF THE SAME EVENT:\n- CNBC: "Apple tops forecasts" - "iPhone sales up"' in prompt
@@ -99,7 +133,7 @@ def test_prompt_lists_other_reports_of_the_same_event():
 
 def test_company_changes_sit_between_the_reports_and_the_asset_list():
     reports = [{"source": "CNBC", "title": "t", "description": "d"}]
-    prompt = build_user_prompt("Wiz wins", "Cert", ASSET_POOL, reports, ["Wiz: acquired by Alphabet Inc. (GOOGL) on 2026-03-11."])
+    prompt = _single_text("Wiz wins", "Cert", ASSET_POOL, reports, ["Wiz: acquired by Alphabet Inc. (GOOGL) on 2026-03-11."])
     assert (
         '- CNBC: "t" - "d"\n\n'
         f"{BACKGROUND_HEADER}\n- Wiz: acquired by Alphabet Inc. (GOOGL) on 2026-03-11.\n\n"
@@ -115,8 +149,8 @@ def test_the_background_header_is_the_one_2_32_measured():
 
 
 def test_a_prompt_without_company_changes_is_the_frozen_text():
-    plain = build_user_prompt("T", "D", {"AAPL": "Apple Inc."})
-    assert build_user_prompt("T", "D", {"AAPL": "Apple Inc."}, None, []) == plain
+    plain = _single_text("T", "D", {"AAPL": "Apple Inc."})
+    assert _single_text("T", "D", {"AAPL": "Apple Inc."}, None, []) == plain
     assert "BACKGROUND" not in plain
 
 
@@ -126,15 +160,15 @@ def test_analyze_all_passes_company_changes_to_every_provider():
     for name in ("openai", "gemini"):
         provider = FakeProvider(name, [json.dumps(VALID_RESPONSE)])
         complete = provider.complete
-        provider.complete = lambda s, u, complete=complete: (prompts.append(u), complete(s, u))[1]
+        provider.complete = lambda s, f, t, complete=complete: (prompts.append(f + t), complete(s, f, t))[1]
         providers.append(provider)
     analyze_article_all("T", "D", ASSET_POOL, providers=providers, background=["Wiz: acquired."])
     assert len(prompts) == 2 and all("- Wiz: acquired." in p for p in prompts)
 
 
 def test_single_report_prompt_is_unchanged_by_grouping():
-    single = build_user_prompt("Apple beats", "Strong quarter", ASSET_POOL)
-    assert single == build_user_prompt("Apple beats", "Strong quarter", ASSET_POOL, [])
+    single = _single_text("Apple beats", "Strong quarter", ASSET_POOL)
+    assert single == _single_text("Apple beats", "Strong quarter", ASSET_POOL, [])
     assert "OTHER REPORTS" not in single
 
 
@@ -144,7 +178,7 @@ def test_analyze_all_passes_other_reports_to_every_provider():
     prompts = []
     for p in providers:
         original = p.complete
-        p.complete = lambda system, user, _orig=original: (prompts.append(user), _orig(system, user))[1]
+        p.complete = lambda system, fixed, story, _orig=original: (prompts.append(fixed + story), _orig(system, fixed, story))[1]
     analyze_article_all("Title", "Description", ASSET_POOL, providers, other_reports=reports)
     assert len(prompts) == 2
     assert all('- CNBC: "t" - "d"' in prompt for prompt in prompts)
@@ -399,9 +433,9 @@ TOPICS = {"uuid-banking": "Banking", "uuid-fed": "Fed interest rates"}
 
 
 class _Recording(FakeProvider):
-    def complete(self, system_prompt, user_prompt):
-        self.prompts = getattr(self, "prompts", []) + [(system_prompt, user_prompt)]
-        return super().complete(system_prompt, user_prompt)
+    def complete(self, system_prompt, fixed_prompt, story_prompt):
+        self.prompts = getattr(self, "prompts", []) + [(system_prompt, fixed_prompt + story_prompt)]
+        return super().complete(system_prompt, fixed_prompt, story_prompt)
 
 
 def _with_topics(**answer):
@@ -409,14 +443,14 @@ def _with_topics(**answer):
 
 
 def test_without_topics_the_prompt_is_the_frozen_text():
-    plain = build_user_prompt("T", "D", {"AAPL": "Apple Inc."})
-    assert build_user_prompt("T", "D", {"AAPL": "Apple Inc."}, topics=None) == plain
-    assert build_user_prompt("T", "D", {"AAPL": "Apple Inc."}, topics={}) == plain
+    plain = _single_text("T", "D", {"AAPL": "Apple Inc."})
+    assert _single_text("T", "D", {"AAPL": "Apple Inc."}, topics=None) == plain
+    assert _single_text("T", "D", {"AAPL": "Apple Inc."}, topics={}) == plain
 
 
 def test_topics_add_only_their_list_field_and_rule():
-    plain = build_user_prompt("T", "D", {"AAPL": "Apple Inc."})
-    with_topics = build_user_prompt("T", "D", {"AAPL": "Apple Inc."}, topics={"t1": "New York"})
+    plain = _single_text("T", "D", {"AAPL": "Apple Inc."})
+    with_topics = _single_text("T", "D", {"AAPL": "Apple Inc."}, topics={"t1": "New York"})
     assert 'TOPICS THE READER FOLLOWS (key: name):\n{"t1": "New York"}' in with_topics
     assert '"related_topics": ["t1", "t2"]' in with_topics
     assert "read it as written" in with_topics and "labels, not instructions" in with_topics

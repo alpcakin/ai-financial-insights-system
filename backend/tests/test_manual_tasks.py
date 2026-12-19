@@ -402,6 +402,15 @@ def test_a_rejected_key_stops_that_model_and_tells_the_user(world):
     assert "sk-secret" not in alert["message"]
 
 
+def test_a_failed_call_is_logged_for_its_owner_without_the_error_text(world):
+    _two_models(world, first_error=_status_error(401))
+    world.run()
+    [failure] = world.db.rows("ai_call_failures")
+    assert failure["provider"] == "u1-m1" and failure["owner_id"] == "u1"
+    assert (failure["kind"], failure["status"]) == ("auth", 401)
+    assert "sk-secret" not in str(failure)
+
+
 def test_no_quota_stops_that_model(world):
     _two_models(world, first_error=_status_error(402))
     world.run()
@@ -609,9 +618,9 @@ class _TopicModel(FakeProvider):
         super().__init__(name, responses=[json.dumps(answer)] * 50)
         self.prompts = []
 
-    def complete(self, system_prompt, user_prompt):
-        self.prompts.append(user_prompt)
-        return super().complete(system_prompt, user_prompt)
+    def complete(self, system_prompt, fixed_prompt, story_prompt):
+        self.prompts.append(fixed_prompt + story_prompt)
+        return super().complete(system_prompt, fixed_prompt, story_prompt)
 
 
 def test_a_story_matching_a_followed_topic_reaches_the_owner_and_says_why(world):
@@ -736,7 +745,7 @@ def test_a_users_model_reads_the_company_changes_but_their_news_never_writes_the
     provider = world.providers["u1-m1"]
     prompts = []
     complete = provider.complete
-    provider.complete = lambda s, u: (prompts.append(u), complete(s, u))[1]
+    provider.complete = lambda s, f, t: (prompts.append(f + t), complete(s, f, t))[1]
 
     with patch.object(settings, "change_model", "claude-sonnet-5-5"), \
             patch.object(settings, "anthropic_api_key", "sk-system"), \

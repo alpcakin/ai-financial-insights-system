@@ -17,6 +17,7 @@ from cryptography.fernet import InvalidToken
 from app.core import key_vault
 from app.core.database import get_db
 from app.services.ai import AIProvider
+from app.services.ai_failure_service import record_failures
 from app.services.asset_catalog import analysis_pool
 from app.services.company_changes import current_changes
 from app.services.dedup_service import GroupingUnavailable, Story, assign_stories
@@ -174,6 +175,7 @@ def _process_owned_story(
         story, asset_pool, questions, providers=list(providers), failures=failures, topic_model=topic_model,
         changes=changes,
     )
+    record_failures(db, failures, {p.name: p.model for p in providers}, story.lead["url"], owner_id=user_id)
 
     reasons = {name: classify_failure(error) for name, error in failures.items()}
     for provider in list(providers):

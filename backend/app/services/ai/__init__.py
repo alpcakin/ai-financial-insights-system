@@ -8,7 +8,7 @@ provider's ``complete`` method with the shared prompt built in
 subclass of ``AIProvider`` and registering it in ``registry.build_registry``.
 """
 
-from app.services.ai.base import AIProvider, ProviderInfo
+from app.services.ai.base import AIProvider, Completion, ProviderInfo
 from app.services.ai.registry import (
     ProviderRegistry,
     build_registry,
@@ -19,6 +19,7 @@ from app.services.ai.registry import (
 
 __all__ = [
     "AIProvider",
+    "Completion",
     "ProviderInfo",
     "ProviderRegistry",
     "build_registry",

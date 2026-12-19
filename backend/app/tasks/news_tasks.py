@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from app.core.database import get_db
 from app.services.ai import get_registry
+from app.services.ai_failure_service import record_failures
 from app.services.ai_service import analyze_article_all, qualifies
 from app.services.alert_service import generate_impact_alerts
 from app.services.asset_catalog import analysis_pool
@@ -54,6 +55,10 @@ def _analysis_row(article_id: str, analysis: dict) -> dict:
         "asset_impacts": analysis["impacted_assets"],
         "raw_response": analysis.get("raw_response"),
         "latency_ms": analysis.get("latency_ms"),
+        "prompt_version": analysis.get("prompt_version"),
+        "input_tokens": analysis.get("input_tokens"),
+        "output_tokens": analysis.get("output_tokens"),
+        "cached_tokens": analysis.get("cached_tokens"),
     }
 
 
@@ -159,7 +164,9 @@ def analyze_with_topics(
 def _process_story(db, story: Story, asset_pool, questions, default_provider, changes) -> str:
     """Analyze, store and distribute one new story. Returns the outcome for the cycle summary."""
     lead = story.lead
-    analyses, topics = analyze_with_topics(story, asset_pool, questions, changes=changes)
+    failures: dict[str, Exception] = {}
+    analyses, topics = analyze_with_topics(story, asset_pool, questions, failures=failures, changes=changes)
+    record_failures(db, failures, {p.name: p.model for p in get_registry().all()}, lead["url"])
     if not analyses:
         # Nothing is stored, so the story is tried again in the next cycle.
         logger.warning("All providers failed, retrying next cycle: %s", lead["url"])

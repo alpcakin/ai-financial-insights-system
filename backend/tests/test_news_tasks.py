@@ -5,7 +5,7 @@ import pytest
 
 from app.core.config import settings
 from app.services import ai_service
-from app.services.ai import ProviderRegistry, set_registry
+from app.services.ai import Completion, ProviderRegistry, set_registry
 from app.services.dedup_service import Attachment, Story
 from app.services.story_topics import TopicMatch
 from app.tasks import news_tasks
@@ -67,6 +67,8 @@ def _pipeline_db():
                 stored.extend(rows)
                 return chain_mock([{"id": f"art-{start + i + 1}", **r} for i, r in enumerate(rows)])
             m.insert.side_effect = insert
+        elif name == "ai_call_failures":
+            m.insert.side_effect = lambda rows: (db.inserts.setdefault("ai_call_failures", []).extend(rows), m)[1]
         elif name == "article_analyses":
             m.execute.return_value.data = db.analyses
 
@@ -95,7 +97,7 @@ def _run(articles, stories=None, attachments=None, db=None):
 @patch("app.tasks.news_tasks.distribute_article")
 def test_cycle_stores_one_analysis_per_provider(mock_distribute, mock_alerts):
     set_registry(ProviderRegistry([
-        FakeProvider("openai", [_response("high")]),
+        FakeProvider("openai", [Completion(_response("high"), input_tokens=1500, output_tokens=200, cached_tokens=1024)]),
         FakeProvider("gemini", [_response("medium")]),
     ], "openai"))
     mock_distribute.return_value = {"an-openai": {"u1"}, "an-gemini": {"u2"}}
@@ -116,6 +118,10 @@ def test_cycle_stores_one_analysis_per_provider(mock_distribute, mock_alerts):
     assert rows["openai"]["related_assets"] == ["AAPL"]
     assert rows["openai"]["model"] == "fake-model"
     assert json.loads(rows["openai"]["raw_response"])["level"] == "high"
+    assert rows["openai"]["prompt_version"] == ai_service.PROMPT_VERSION
+    assert (rows["openai"]["input_tokens"], rows["openai"]["output_tokens"], rows["openai"]["cached_tokens"]) == (1500, 200, 1024)
+    assert rows["gemini"]["input_tokens"] is None
+    assert "ai_call_failures" not in db.inserts
 
     args = mock_distribute.call_args.args
     assert args[1] == "art-1"
@@ -171,6 +177,11 @@ def test_cycle_continues_when_one_provider_is_down(_distribute):
 
     assert result["processed"] == 1
     assert [r["provider"] for r in db.inserts["article_analyses"]] == ["gemini"]
+    [failure] = db.inserts["ai_call_failures"]
+    assert failure == {
+        "provider": "openai", "model": "fake-model", "owner_id": None, "article_url": "https://bloomberg.com/a",
+        "kind": "article", "error_type": "RuntimeError", "status": None, "prompt_version": ai_service.PROMPT_VERSION,
+    }
 
 
 def test_story_is_not_stored_when_all_providers_fail():
@@ -182,6 +193,29 @@ def test_story_is_not_stored_when_all_providers_fail():
 
     assert result["failed"] == 1
     assert "articles" not in db.inserts
+    assert [f["provider"] for f in db.inserts["ai_call_failures"]] == ["openai"]
+
+
+@patch("app.tasks.news_tasks.distribute_article", return_value={})
+def test_a_failure_log_that_cannot_be_written_does_not_stop_the_story(_distribute):
+    set_registry(ProviderRegistry([
+        FakeProvider("openai", error=RuntimeError("down")),
+        FakeProvider("gemini", [_response("high")]),
+    ], "openai"))
+    db = _pipeline_db()
+    table = db.table.side_effect
+
+    def broken_log(name):
+        m = table(name)
+        if name == "ai_call_failures":
+            m.insert.side_effect = RuntimeError("relation does not exist")
+        return m
+    db.table.side_effect = broken_log
+
+    result, db = _run([_article()], db=db)
+
+    assert result["processed"] == 1
+    assert [r["provider"] for r in db.inserts["article_analyses"]] == ["gemini"]
 
 
 @patch("app.tasks.news_tasks.generate_impact_alerts")
@@ -193,7 +227,7 @@ def test_same_cycle_reports_are_analyzed_together_and_stored_as_members(_distrib
     member = {**_article("Apple tops forecasts", "https://cnbc.com/a", "CNBC"),
               "embedding": [0.2], "duplicate_similarity": 0.9}
 
-    with patch("app.services.ai_service.build_user_prompt", wraps=ai_service.build_user_prompt) as spy:
+    with patch("app.services.ai_service.build_prompt", wraps=ai_service.build_prompt) as spy:
         result, db = _run([lead, member], stories=[Story(lead=lead, members=[member])])
 
     assert result["processed"] == 1
@@ -397,7 +431,7 @@ def _recording_provider(answer):
     provider = FakeProvider("openai", [answer])
     provider.prompts = []
     complete = provider.complete
-    provider.complete = lambda s, u: (provider.prompts.append(u), complete(s, u))[1]
+    provider.complete = lambda s, f, t: (provider.prompts.append(f + t), complete(s, f, t))[1]
     return provider
 
 
@@ -415,7 +449,7 @@ def test_a_story_naming_a_recorded_change_gets_its_line_in_the_prompt(_distribut
     db = _pipeline_db()
     db.changes = [WIZ]
     _run([_article("Wiz earns a new certification")], db=db)
-    assert "\n- Wiz: acquired by Microsoft Corporation (MSFT) on 2026-03-11.\n" in provider.prompts[0]
+    assert provider.prompts[0].endswith("\n- Wiz: acquired by Microsoft Corporation (MSFT) on 2026-03-11.")
 
 
 @patch("app.tasks.news_tasks.distribute_article", return_value={})
@@ -425,9 +459,9 @@ def test_a_story_naming_no_recorded_change_gets_the_frozen_prompt(_distribute):
     db = _pipeline_db()
     db.changes = [WIZ]
     _run([_article()], db=db)
-    assert provider.prompts[0] == ai_service.build_user_prompt(
+    assert provider.prompts[0] == "".join(ai_service.build_prompt(
         "Apple beats estimates", "Strong quarter", {a["symbol"]: a["name"] for a in CATALOG},
-    )
+    ))
 
 
 @patch("app.tasks.news_tasks.distribute_article", return_value={})

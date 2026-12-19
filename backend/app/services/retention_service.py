@@ -9,9 +9,9 @@ logger = logging.getLogger(__name__)
 
 
 def purge_old_data(db: Client) -> dict:
-    """Delete feed entries, alerts and stories older than RETENTION_DAYS.
+    """Delete feed entries, alerts, stories and failed AI calls older than RETENTION_DAYS.
 
-    The deletion itself is the ``purge_old_data`` function (migrations 015 and 019).
+    The deletion itself is the ``purge_old_data`` function (migrations 015, 019 and 037).
     """
     cutoff = datetime.now(timezone.utc) - timedelta(days=settings.retention_days)
     result = db.rpc("purge_old_data", {"cutoff": cutoff.isoformat()}).execute()

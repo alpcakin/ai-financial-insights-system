@@ -57,7 +57,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
             ),
             _section(
               'Data Retention',
-              'Your account, portfolio, watchlist, alert settings and reports are retained for as long as your account is active. News feed entries and alerts are deleted after 30 days. When you delete your account, all associated data is permanently removed from our systems. Topics and assets you added stay in the shared lists, with no link to you.',
+              'Your account, portfolio, watchlist, alert settings and reports are retained for as long as your account is active. News feed entries, alerts and records of failed AI requests (the model, the article address and the error type, never the error text) are deleted after 30 days. When you delete your account, all associated data is permanently removed from our systems. Topics and assets you added stay in the shared lists, with no link to you.',
             ),
             _section(
               'Contact',

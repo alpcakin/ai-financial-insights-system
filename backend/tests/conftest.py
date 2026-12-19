@@ -12,7 +12,7 @@ from app.core.rate_limit import (
 )
 from app.main import app
 from app.dependencies import get_current_user, get_db
-from app.services.ai import AIProvider, ProviderRegistry, set_registry
+from app.services.ai import AIProvider, Completion, ProviderRegistry, set_registry
 from tests.catalog import CATALOG
 
 
@@ -62,7 +62,7 @@ class FakeProvider(AIProvider):
     def is_transient(self, error):
         return isinstance(error, self.transient)
 
-    def complete(self, system_prompt, user_prompt):
+    def complete(self, system_prompt, fixed_prompt, story_prompt):
         self.calls += 1
         if self.error is not None:
             raise self.error
@@ -71,7 +71,7 @@ class FakeProvider(AIProvider):
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
-        return response
+        return response if isinstance(response, Completion) else Completion(response)
 
 
 @pytest.fixture
