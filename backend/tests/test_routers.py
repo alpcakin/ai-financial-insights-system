@@ -1,4 +1,3 @@
-import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -25,13 +24,13 @@ REPORT_ROW = {
     "report_type": "weekly",
     "period_start": "2026-04-21",
     "period_end": "2026-04-28",
-    "content": json.dumps({
+    "content": {
         "top_articles": [],
         "portfolio_performance": [],
         "total_value_now": 0.0,
         "total_value_7d_ago": 0.0,
         "total_change_pct": 0.0,
-    }),
+    },
     "generated_at": "2026-04-28T00:00:00",
 }
 

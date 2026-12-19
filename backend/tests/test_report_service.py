@@ -1,4 +1,3 @@
-import json
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -22,13 +21,13 @@ EXISTING_REPORT = {
     "report_type": "weekly",
     "period_start": "2026-04-21",
     "period_end": "2026-04-28",
-    "content": json.dumps({
+    "content": {
         "top_articles": [],
         "portfolio_performance": [],
         "total_value_now": 0.0,
         "total_value_7d_ago": 0.0,
         "total_change_pct": 0.0,
-    }),
+    },
     "generated_at": "2026-04-28T00:00:00",
 }
 
@@ -135,17 +134,7 @@ def test_get_reports_returns_list():
     assert report["id"] == "r1"
     assert report["report_type"] == "weekly"
     assert report["period_start"] == "2026-04-21"
-    # content is stored as a JSON string and returned decoded
     assert report["content"]["total_change_pct"] == 0.0
-
-
-def test_get_reports_tolerates_malformed_content():
-    db = MagicMock()
-    broken = {**EXISTING_REPORT, "content": "{not json"}
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.range.return_value.execute.return_value.data = [broken]
-    db.table.return_value.select.return_value.eq.return_value.order.return_value.range.return_value.execute.return_value.count = 1
-    result = get_reports(db, "u1", 10, 0)
-    assert result["reports"][0]["content"] is None
 
 
 def test_get_report_not_found():

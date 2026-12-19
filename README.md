@@ -175,5 +175,13 @@ Run the migration files in order against your Supabase project. The number prefi
 | `029_company_changes.sql` | company changes: `company_changes` with 84 seed records, `replace_company_change`, `articles.changes_pending_since` (apply before starting the new backend) |
 | `030_follow_app_feeds.sql` | manual mode can follow the app's feeds: `users.manual_follow_package`, `user_sources.from_package` (apply before starting the new backend) |
 | `031_one_minute_feeds.sql` | a user's own feed can be read every minute: the lower limit on `user_sources.fetch_interval_minutes` goes from 5 to 1 (apply before starting the new backend) |
+| `032_feed_categories.sql` | the feed's categories are read and filtered in the database: `feed_entry_categories`, `feed_categories`, `feed_category_page` |
+| `033_asset_closes.sql` | `asset_closes`: daily closes of held assets, fetched once per asset and shared by every user |
+| `034_feed_category_unread.sql` | `feed_category_unread`: the unread count of one category of a user's feed |
+| `035_schema_cleanup.sql` | `reports.content` becomes JSONB and only weekly reports are allowed; portfolio, watchlist and alert settings point to `assets(symbol)` with `ON UPDATE CASCADE`; `schema_migrations` logs applied files (apply before starting the new backend) |
+| `036_ai_call_metrics.sql` | `article_analyses` gets `prompt_version` and token counts (`input_tokens`, `output_tokens`, `cached_tokens`); `ai_call_failures` logs failed analysis calls without their error text (apply before starting the new backend) |
+| `037_purge_ai_call_failures.sql` | `purge_old_data` also deletes `ai_call_failures` rows older than the retention period and reports how many |
+
+From 035 on, every migration ends by adding its own row to `schema_migrations`, so `SELECT * FROM schema_migrations ORDER BY version` shows what a database has. `backend/tests/test_migrations.py` checks this.
 
 Row-level security is enabled on every user-owned table. The backend connects with the service role key and is therefore not restricted by those policies; access control is enforced in the API layer through JWT authentication. RLS exists as a second line of defence so that a leaked anon key, or any client talking to Supabase directly, can only reach the rows of the authenticated user.

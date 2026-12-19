@@ -1,4 +1,3 @@
-import json
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -69,7 +68,7 @@ def generate_weekly_report(db: Client, user_id: str, sunday: date) -> dict:
             "report_type": row["report_type"],
             "period_start": str(row["period_start"]),
             "period_end": str(row["period_end"]),
-            "content": json.loads(row["content"]),
+            "content": row["content"],
             "generated_at": str(row["generated_at"]),
         }
 
@@ -166,7 +165,7 @@ def generate_weekly_report(db: Client, user_id: str, sunday: date) -> dict:
             "report_type": "weekly",
             "period_start": str(period_start),
             "period_end": str(period_end),
-            "content": json.dumps(content),
+            "content": content,
         })
         .execute()
     )
@@ -199,18 +198,13 @@ def get_reports(db: Client, user_id: str, limit: int, offset: int) -> dict:
 
     reports = []
     for row in result.data or []:
-        try:
-            content = json.loads(row["content"]) if row.get("content") else None
-        except Exception:
-            content = None
-
         reports.append({
             "id": row["id"],
             "user_id": row["user_id"],
             "report_type": row["report_type"],
             "period_start": str(row["period_start"]),
             "period_end": str(row["period_end"]),
-            "content": content,
+            "content": row.get("content"),
             "generated_at": str(row["generated_at"]),
         })
 
@@ -235,17 +229,12 @@ def get_report(db: Client, user_id: str, report_id: str) -> dict | None:
         return None
 
     row = result.data[0]
-    try:
-        content = json.loads(row["content"]) if row.get("content") else None
-    except Exception:
-        content = None
-
     return {
         "id": row["id"],
         "user_id": row["user_id"],
         "report_type": row["report_type"],
         "period_start": str(row["period_start"]),
         "period_end": str(row["period_end"]),
-        "content": content,
+        "content": row.get("content"),
         "generated_at": str(row["generated_at"]),
     }
