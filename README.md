@@ -317,7 +317,7 @@ cd mobile && flutter analyze && flutter test
 ## Database migrations
 
 <details>
-<summary><b>All migrations (001-037)</b></summary>
+<summary><b>All migrations (001-038)</b></summary>
 
 | File | Adds |
 |---|---|
@@ -356,6 +356,7 @@ cd mobile && flutter analyze && flutter test
 | `035_schema_cleanup.sql` | `reports.content` becomes JSONB and only weekly reports are allowed; portfolio, watchlist and alert settings point to `assets(symbol)` with `ON UPDATE CASCADE`; `schema_migrations` logs applied files (apply before starting the new backend) |
 | `036_ai_call_metrics.sql` | `article_analyses` gets `prompt_version` and token counts (`input_tokens`, `output_tokens`, `cached_tokens`); `ai_call_failures` logs failed analysis calls without their error text (apply before starting the new backend) |
 | `037_purge_ai_call_failures.sql` | `purge_old_data` also deletes `ai_call_failures` rows older than the retention period and reports how many |
+| `038_store_story.sql` | `store_story` stores a story's articles, analyses and topic matches in one transaction; `articles.delivery_pending_since` marks a story until its feed entries and alerts are written, so later cycles finish a delivery that failed (apply before starting the new backend) |
 
 </details>
 

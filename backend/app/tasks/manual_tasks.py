@@ -21,27 +21,32 @@ from app.services.ai_failure_service import record_failures
 from app.services.asset_catalog import analysis_pool
 from app.services.company_changes import current_changes
 from app.services.dedup_service import GroupingUnavailable, Story, assign_stories
-from app.services.feed_service import deliver_unanalyzed, distribute_owned_article
+from app.services.feed_service import deliver_unanalyzed, delivered_to, distribute_owned_article
 from app.services.manual_feeds import fetch_feed, forget_other_feeds
 from app.services.news_service import FEEDS, filter_new_articles, parse_feed, read_feed_title
 from app.services.notification_service import batch_fetch_fcm_tokens, notify_alert_with_token
 from app.services.story_topics import (
-    clear_pending,
+    DELIVERY_PENDING,
+    mark_delivered,
     match_story,
     pending_owners,
     pending_stories,
     question_sets,
     store_match,
+    stored_matches,
     topic_followers,
+    topics_arrived,
 )
 from app.services.user_models import build_provider, classify_failure
 from app.services.user_service import feed_minimum
 from app.tasks.news_tasks import (
+    analyses_of,
     analyze_with_topics,
     article_row,
     send_impact_alerts,
     stop_requested,
     store_story,
+    try_delivery,
 )
 
 logger = logging.getLogger(__name__)
@@ -159,8 +164,18 @@ def _stop_model(db, user_id: str, model_id: str, label: str, reason: str) -> Non
         notify_alert_with_token(db, inserted[0]["id"], token, "A model stopped", message)
 
 
-def _owner_topics(db, user_id: str, topics) -> set[str]:
-    return topic_followers(db, topics.matched_ids, only_user=user_id).get(user_id, set()) if topics else set()
+def _deliver(db, user: dict, article_id: str, stored: list[dict], matched_ids: set[str], retry=False) -> None:
+    """Give a stored story to its owner and alert them, as news_tasks._deliver does."""
+    user_id = user["id"]
+    if not stored:
+        deliver_unanalyzed(db, article_id, user_id)
+    else:
+        owner_topics = topic_followers(db, matched_ids, only_user=user_id).get(user_id, set())
+        assignments = distribute_owned_article(
+            db, article_id, stored, user_id, user.get("manual_model_id"), owner_topics, feed_minimum(user),
+        )
+        send_impact_alerts(db, article_id, stored, delivered_to(db, article_id) if retry else assignments)
+    mark_delivered(db, article_id)
 
 
 def _process_owned_story(
@@ -192,22 +207,11 @@ def _process_owned_story(
     minimum = feed_minimum(user)
     worth_showing = any(a["severity"] >= minimum for a in analyses.values())
     article_id, stored = store_story(
-        db, story, analyses, owner_id=user_id, topics_pending=topics is None and worth_showing,
+        db, story, analyses, topics, owner_id=user_id, topics_pending=topics is None and worth_showing,
     )
-    if article_id is None:
-        return False
-    if topics is not None:
-        store_match(db, article_id, topics)
-
     if not analyses:
         logger.warning("Every model of user %s failed on one story", user_id)
-        deliver_unanalyzed(db, article_id, user_id)
-        return True
-
-    assignments = distribute_owned_article(
-        db, article_id, stored, user_id, user.get("manual_model_id"), _owner_topics(db, user_id, topics), minimum,
-    )
-    send_impact_alerts(db, article_id, stored, assignments)
+    try_delivery(article_id, _deliver, db, user, article_id, stored, topics.matched_ids if topics else set())
     return True
 
 
@@ -221,15 +225,19 @@ def _retry_pending_topics(db, user: dict, questions) -> None:
         if topics is None:
             return
         store_match(db, article["id"], topics)
-        clear_pending(db, article["id"])
-        owner_topics = _owner_topics(db, user_id, topics)
-        if not owner_topics:
-            continue
-        stored = db.table("article_analyses").select("*").eq("article_id", article["id"]).execute().data
-        assignments = distribute_owned_article(
-            db, article["id"], stored, user_id, user.get("manual_model_id"), owner_topics, feed_minimum(user),
-        )
-        send_impact_alerts(db, article["id"], stored, assignments)
+        topics_arrived(db, article["id"])
+        stored = analyses_of(db, article["id"])
+        try_delivery(article["id"], _deliver, db, user, article["id"], stored, topics.matched_ids, retry=True)
+
+
+def _retry_pending_deliveries(db, user: dict) -> None:
+    """Finish the user's stories whose delivery failed or was cut short, from what is
+    stored: no model is asked again."""
+    def redeliver(article_id: str) -> None:
+        _deliver(db, user, article_id, analyses_of(db, article_id), stored_matches(db, article_id), retry=True)
+
+    for article in pending_stories(db, owner_id=user["id"], marker=DELIVERY_PENDING):
+        try_delivery(article["id"], redeliver, article["id"])
 
 
 def _run_turn(db, user: dict, models: list[dict], articles: list[dict]) -> None:
@@ -238,6 +246,7 @@ def _run_turn(db, user: dict, models: list[dict], articles: list[dict]) -> None:
     # Snap answers when the user picked no topic model, or the one they picked is stopped.
     topic_model = next((p for p in providers if p.name == user.get("manual_topic_model_id")), None)
     questions = question_sets(db, owner_id=user_id)
+    _retry_pending_deliveries(db, user)
     _retry_pending_topics(db, user, questions)
 
     new = sorted(filter_new_articles(db, articles, owner_id=user_id), key=lambda a: a["published_at"])
@@ -349,7 +358,7 @@ def process_manual_cycle() -> dict:
                 updates["last_error"] = "unreadable"
         db.table("user_sources").update(updates).eq("id", source["id"]).execute()
 
-    # A user whose stories still wait for their topics gets a turn without new articles.
+    # A user whose stories still wait for their topics or delivery gets a turn without new articles.
     waiting = pending_owners(db, list(models_by_user))
     for user_id in models_by_user:
         articles = list(articles_by_user.get(user_id, {}).values())

@@ -179,6 +179,16 @@ def distribute_owned_article(
     return {analysis_id: {owner_id}} if inserted else {}
 
 
+def delivered_to(db: Client, article_id: str) -> dict[str, set[str]]:
+    """Everyone who has the story, by the analysis they got."""
+    rows = db.table("user_news_feed").select("user_id, analysis_id").eq("article_id", article_id).execute().data
+    assignments: dict[str, set[str]] = {}
+    for row in rows:
+        if row["analysis_id"]:
+            assignments.setdefault(row["analysis_id"], set()).add(row["user_id"])
+    return assignments
+
+
 def deliver_unanalyzed(db: Client, article_id: str, owner_id: str) -> None:
     """Every model of the owner failed on this one story: it still shows up, marked."""
     db.table("user_news_feed").upsert(

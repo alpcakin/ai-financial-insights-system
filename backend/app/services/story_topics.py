@@ -6,6 +6,7 @@ for a manual-mode user's stories (DEVELOPMENT_JOURNAL.md 2.71). A user's own mod
 answers inside its analysis instead (2.81, news_tasks.analyze_with_topics). A story
 whose matching failed is stored with topics_pending_since and asked about again by
 later cycles, with Snap and without analyzing it again, for up to RETRY_WINDOW.
+A story whose delivery was cut short waits the same way, in delivery_pending_since.
 """
 
 import logging
@@ -23,6 +24,10 @@ MATCHED_BY_SNAP = "snap"
 
 #: A story found this late is no longer news to the people following its topics.
 RETRY_WINDOW = timedelta(hours=24)
+
+#: The columns of articles that hold since when a story waits.
+TOPICS_PENDING = "topics_pending_since"
+DELIVERY_PENDING = "delivery_pending_since"
 
 PENDING_COLUMNS = "id, title, description, source, url"
 
@@ -77,12 +82,21 @@ def match_story(lead: dict, categories: dict[str, str], topics: dict[str, str]) 
     )
 
 
+def match_rows(match: TopicMatch) -> list[dict]:
+    return [{**row, "matched_by": match.matched_by} for row in match.rows]
+
+
 def store_match(db: Client, article_id: str, match: TopicMatch) -> None:
     if match.rows:
         db.table("article_topics").upsert(
-            [{**row, "article_id": article_id, "matched_by": match.matched_by} for row in match.rows],
+            [{**row, "article_id": article_id} for row in match_rows(match)],
             on_conflict="article_id,topic_id",
         ).execute()
+
+
+def stored_matches(db: Client, article_id: str) -> set[str]:
+    rows = db.table("article_topics").select("topic_id").eq("article_id", article_id).eq("matched", True).execute().data
+    return {row["topic_id"] for row in rows}
 
 
 def topic_followers(db: Client, matched_ids: set[str], only_user: str | None = None) -> dict[str, set[str]]:
@@ -101,34 +115,40 @@ def topic_followers(db: Client, matched_ids: set[str], only_user: str | None = N
     return followers
 
 
-def pending_stories(db: Client, owner_id: str | None = None) -> list[dict]:
-    """Stories of one workspace still waiting for their topics, oldest first.
-    Those past RETRY_WINDOW are given up on."""
+def pending_stories(db: Client, owner_id: str | None = None, marker: str = TOPICS_PENDING) -> list[dict]:
+    """Stories of one workspace still waiting for their topics or, with
+    DELIVERY_PENDING, for their delivery, oldest first. Those past RETRY_WINDOW
+    are given up on."""
     cutoff = (datetime.now(timezone.utc) - RETRY_WINDOW).isoformat()
 
     def scoped(query):
         return query.eq("owner_id", owner_id) if owner_id else query.is_("owner_id", "null")
 
-    expired = scoped(db.table("articles").update({"topics_pending_since": None})).lt("topics_pending_since", cutoff)
+    expired = scoped(db.table("articles").update({marker: None})).lt(marker, cutoff)
     for row in expired.execute().data:
-        logger.warning("Gave up matching topics of %s after %s", row.get("url"), RETRY_WINDOW)
-    return (
-        scoped(db.table("articles").select(PENDING_COLUMNS)).gte("topics_pending_since", cutoff)
-        .order("topics_pending_since").execute().data
-    )
+        logger.warning("Gave up on %s of %s after %s", marker, row.get("url"), RETRY_WINDOW)
+    return scoped(db.table("articles").select(PENDING_COLUMNS)).gte(marker, cutoff).order(marker).execute().data
 
 
 def pending_owners(db: Client, user_ids: list[str]) -> set[str]:
-    """Which of these manual-mode users have stories waiting for their topics."""
+    """Which of these manual-mode users have stories waiting for topics or delivery."""
     if not user_ids:
         return set()
     cutoff = (datetime.now(timezone.utc) - RETRY_WINDOW).isoformat()
-    rows = db.table("articles").select("owner_id").in_("owner_id", user_ids).gte("topics_pending_since", cutoff).execute()
-    return {row["owner_id"] for row in rows.data}
+    owners = set()
+    for marker in (TOPICS_PENDING, DELIVERY_PENDING):
+        rows = db.table("articles").select("owner_id").in_("owner_id", user_ids).gte(marker, cutoff).execute().data
+        owners.update(row["owner_id"] for row in rows)
+    return owners
 
 
-def clear_pending(db: Client, article_id: str) -> None:
-    db.table("articles").update({"topics_pending_since": None}).eq("id", article_id).execute()
+def topics_arrived(db: Client, article_id: str) -> None:
+    """The topics are stored; the story now waits for its delivery to their followers."""
+    db.table("articles").update({TOPICS_PENDING: None, DELIVERY_PENDING: now_iso()}).eq("id", article_id).execute()
+
+
+def mark_delivered(db: Client, article_id: str) -> None:
+    db.table("articles").update({DELIVERY_PENDING: None}).eq("id", article_id).execute()
 
 
 def now_iso() -> str:

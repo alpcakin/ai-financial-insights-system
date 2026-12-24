@@ -1,4 +1,6 @@
 import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,6 +13,7 @@ from app.services.story_topics import TopicMatch
 from app.tasks import news_tasks
 from tests.catalog import CATALOG, catalog_row
 from tests.conftest import FakeProvider, chain_mock
+from tests.fake_db import FakeDB
 
 
 def _article(title="Apple beats estimates", url="https://bloomberg.com/a", source="Bloomberg"):
@@ -48,6 +51,20 @@ def _pipeline_db():
     db.catalog = CATALOG
     db.analyses = []
     db.changes = []
+    db.feed = []
+
+    def rpc(name, params):
+        assert name == "store_story"
+        articles = db.inserts.setdefault("articles", [])
+        article_id = f"art-{len(articles) + 1}"
+        articles.append(params["p_lead"])
+        articles.extend({**m, "duplicate_of": article_id} for m in params["p_members"])
+        analyses = [{**r, "id": f"an-{r['provider']}", "article_id": article_id} for r in params["p_analyses"]]
+        db.inserts.setdefault("article_analyses", []).extend(analyses)
+        db.inserts.setdefault("article_topics", []).extend(params["p_topics"])
+        return chain_mock({"article_id": article_id, "analyses": analyses})
+
+    db.rpc.side_effect = rpc
 
     def t(name):
         m = chain_mock([])
@@ -71,11 +88,8 @@ def _pipeline_db():
             m.insert.side_effect = lambda rows: (db.inserts.setdefault("ai_call_failures", []).extend(rows), m)[1]
         elif name == "article_analyses":
             m.execute.return_value.data = db.analyses
-
-            def insert(rows):
-                db.inserts.setdefault("article_analyses", []).extend(rows)
-                return chain_mock([{"id": f"an-{r['provider']}", **r} for r in rows])
-            m.insert.side_effect = insert
+        elif name == "user_news_feed":
+            m.execute.return_value.data = db.feed
         return m
 
     db.table.side_effect = t
@@ -104,7 +118,7 @@ def test_cycle_stores_one_analysis_per_provider(mock_distribute, mock_alerts):
 
     result, db = _run([_article()])
 
-    assert result == {"processed": 1, "low_severity": 0, "failed": 0, "attached": 0, "late_topics": 0, "change_checks": 0}
+    assert result == {"processed": 1, "low_severity": 0, "failed": 0, "attached": 0, "late_deliveries": 0, "late_topics": 0, "change_checks": 0}
     [stored] = db.inserts["articles"]
     assert stored["url"] == "https://bloomberg.com/a"
     assert stored["description"] == "Strong quarter"
@@ -159,7 +173,7 @@ def test_low_severity_story_is_stored_and_left_to_each_users_feed_level(mock_dis
 
     result, db = _run([_article()])
 
-    assert result == {"processed": 0, "low_severity": 1, "failed": 0, "attached": 0, "late_topics": 0, "change_checks": 0}
+    assert result == {"processed": 0, "low_severity": 1, "failed": 0, "attached": 0, "late_deliveries": 0, "late_topics": 0, "change_checks": 0}
     assert len(db.inserts["articles"]) == 1
     assert len(db.inserts["article_analyses"]) == 2
     mock_distribute.assert_called_once()
@@ -265,7 +279,7 @@ def test_report_of_a_stored_story_is_attached_without_analysis(mock_distribute):
 
     result, db = _run([late], stories=[], attachments=[Attachment(late, "lead-1", 0.88)])
 
-    assert result == {"processed": 0, "low_severity": 0, "failed": 0, "attached": 1, "late_topics": 0, "change_checks": 0}
+    assert result == {"processed": 0, "low_severity": 0, "failed": 0, "attached": 1, "late_deliveries": 0, "late_topics": 0, "change_checks": 0}
     [row] = db.inserts["articles"]
     assert row["duplicate_of"] == "lead-1"
     assert row["duplicate_similarity"] == 0.88
@@ -331,7 +345,7 @@ def test_cycle_aborts_without_providers(mock_fetch):
     set_registry(ProviderRegistry([], None))
     with patch("app.tasks.news_tasks.get_db", return_value=_pipeline_db()):
         result = news_tasks.process_news_cycle()
-    assert result == {"processed": 0, "low_severity": 0, "failed": 0, "attached": 0, "late_topics": 0, "change_checks": 0}
+    assert result == {"processed": 0, "low_severity": 0, "failed": 0, "attached": 0, "late_deliveries": 0, "late_topics": 0, "change_checks": 0}
     mock_fetch.assert_not_called()
 
 
@@ -346,15 +360,13 @@ MATCH = TopicMatch([
 @patch("app.tasks.news_tasks.generate_impact_alerts")
 @patch("app.tasks.news_tasks.distribute_article", return_value={})
 @patch("app.tasks.news_tasks.topic_followers", return_value={"u9": {"c-tech"}})
-@patch("app.tasks.news_tasks.store_match")
-def test_matched_topics_are_stored_and_their_followers_get_the_story(store, followers, distribute, _alerts):
+def test_matched_topics_are_stored_and_their_followers_get_the_story(followers, distribute, _alerts):
     set_registry(ProviderRegistry([FakeProvider("openai", [_response("high")])], "openai"))
     with patch("app.tasks.news_tasks.match_story", return_value=MATCH) as match:
-        _run([_article()])
+        _, db = _run([_article()])
     lead = match.call_args.args[0]
     assert lead["url"] == "https://bloomberg.com/a"
-    store.assert_called_once()
-    assert store.call_args.args[1:] == ("art-1", MATCH)
+    assert db.inserts["article_topics"] == [{**row, "matched_by": "snap"} for row in MATCH.rows]
     followers.assert_called_once()
     assert followers.call_args.args[1] == {"c-tech"}
     assert distribute.call_args.args[4] == {"u9": {"c-tech"}}
@@ -362,14 +374,13 @@ def test_matched_topics_are_stored_and_their_followers_get_the_story(store, foll
 
 @patch("app.tasks.news_tasks.generate_impact_alerts")
 @patch("app.tasks.news_tasks.distribute_article", return_value={})
-@patch("app.tasks.news_tasks.store_match")
-def test_a_story_worth_showing_waits_for_its_topics_when_snap_fails(store, distribute, _alerts):
+def test_a_story_worth_showing_waits_for_its_topics_when_snap_fails(distribute, _alerts):
     set_registry(ProviderRegistry([FakeProvider("openai", [_response("high")])], "openai"))
     with patch("app.tasks.news_tasks.match_story", return_value=None):
         result, db = _run([_article()])
     assert result["processed"] == 1
     assert db.inserts["articles"][0]["topics_pending_since"]
-    store.assert_not_called()
+    assert db.inserts["article_topics"] == []
     assert distribute.call_args.args[4] == {}
 
 
@@ -386,7 +397,7 @@ def test_a_low_story_also_waits_for_its_topics(distribute):
 @patch("app.tasks.news_tasks.generate_impact_alerts")
 @patch("app.tasks.news_tasks.distribute_article", return_value={"an-openai": {"u9"}})
 @patch("app.tasks.news_tasks.topic_followers", return_value={"u9": {"c-tech"}})
-@patch("app.tasks.news_tasks.clear_pending")
+@patch("app.tasks.news_tasks.topics_arrived")
 @patch("app.tasks.news_tasks.store_match")
 def test_a_waiting_story_is_asked_again_and_delivered_without_a_new_analysis(store, clear, _followers, distribute, alerts):
     provider = FakeProvider("openai")
@@ -394,7 +405,9 @@ def test_a_waiting_story_is_asked_again_and_delivered_without_a_new_analysis(sto
     waiting = {"id": "old-1", "title": "t", "description": "d", "source": "s", "url": "u"}
     db = _pipeline_db()
     db.analyses = [{"id": "an-openai", "provider": "openai", "severity": 3, "asset_impacts": [{"symbol": "AAPL"}]}]
-    with patch("app.tasks.news_tasks.pending_stories", return_value=[waiting]), \
+    db.feed = [{"user_id": "u9", "analysis_id": "an-openai"}]
+    with patch("app.tasks.news_tasks._retry_pending_deliveries", return_value=0), \
+            patch("app.tasks.news_tasks.pending_stories", return_value=[waiting]), \
             patch("app.tasks.news_tasks.match_story", return_value=MATCH):
         result, _ = _run([], db=db)
     assert result["late_topics"] == 1
@@ -411,7 +424,8 @@ def test_a_waiting_story_is_asked_again_and_delivered_without_a_new_analysis(sto
 def test_asking_again_stops_at_the_first_failure(distribute):
     set_registry(ProviderRegistry([FakeProvider("openai")], "openai"))
     waiting = [{"id": f"old-{i}", "title": "t", "description": "d", "source": "s", "url": "u"} for i in range(3)]
-    with patch("app.tasks.news_tasks.pending_stories", return_value=waiting), \
+    with patch("app.tasks.news_tasks._retry_pending_deliveries", return_value=0), \
+            patch("app.tasks.news_tasks.pending_stories", return_value=waiting), \
             patch("app.tasks.news_tasks.match_story", return_value=None) as match:
         result, _ = _run([])
     assert result["late_topics"] == 0
@@ -494,3 +508,118 @@ def test_waiting_stories_are_checked_after_the_new_ones_and_stop_at_the_first_fa
         result, _ = _run([])
     assert result["change_checks"] == 1
     assert check.call_count == 2
+
+
+# ── A story cut short ────────────────────────────────────────────────────────
+
+@pytest.fixture
+def package():
+    """One package user holding AAPL, on a database that keeps its rows."""
+    provider = FakeProvider("openai", [_response("high")] * 10)
+    set_registry(ProviderRegistry([provider], "openai"))
+    db = FakeDB(
+        users=[{"id": "u1", "ai_provider": "openai", "package_enabled": True, "notification_preferences": {}}],
+        portfolio=[{"user_id": "u1", "asset_symbol": "AAPL"}],
+        categories=[{"id": "c-tech", "name": "Technology", "level": 2, "parent_id": None, "kind": "category"}],
+    )
+    return SimpleNamespace(db=db, provider=provider)
+
+
+def _failing_table(db, table, action):
+    """The database refuses ``action`` on ``table`` while the patch is active."""
+    real = db.table
+
+    def broken(name):
+        query = real(name)
+        if name == table:
+            setattr(query, action, MagicMock(side_effect=RuntimeError("connection lost")))
+        return query
+    return patch.object(db, "table", side_effect=broken)
+
+
+def test_a_delivered_story_waits_for_nothing(package):
+    _run([_article()], db=package.db)
+    [article] = package.db.rows("articles")
+    assert article["delivery_pending_since"] is None
+    assert len(package.db.rows("user_news_feed")) == 1
+    assert len(package.db.rows("alerts")) == 1
+
+
+def test_a_story_that_cannot_be_stored_is_new_again_in_the_next_cycle(package):
+    with patch.object(package.db, "rpc", side_effect=RuntimeError("connection lost")), pytest.raises(RuntimeError):
+        _run([_article()], db=package.db)
+    assert package.db.rows("articles") == []
+
+    result, _ = _run([_article()], db=package.db)
+    assert result["processed"] == 1
+    assert len(package.db.rows("user_news_feed")) == 1
+
+
+@pytest.mark.parametrize("table, action", [
+    ("followed_topics", "select"), ("user_news_feed", "upsert"), ("alerts", "select"), ("alerts", "insert"),
+])
+def test_a_delivery_that_fails_is_finished_in_the_next_cycle_without_a_new_analysis(package, table, action):
+    match = TopicMatch([{"topic_id": "c-tech", "probability": 0.9, "matched": True}], "snap")
+    with patch("app.tasks.news_tasks.match_story", return_value=match), \
+            patch("app.tasks.news_tasks.question_sets", return_value=({"c-tech": "Technology"}, {})):
+        with _failing_table(package.db, table, action):
+            _run([_article()], db=package.db)
+        assert package.db.rows("articles")[0]["delivery_pending_since"]
+        assert package.db.rows("alerts") == []
+
+        result, _ = _run([_article()], db=package.db)
+        assert result["late_deliveries"] == 1
+        _run([_article()], db=package.db)
+
+    assert package.provider.calls == 1
+    assert package.db.rows("articles")[0]["delivery_pending_since"] is None
+    assert len(package.db.rows("user_news_feed")) == 1
+    assert len(package.db.rows("alerts")) == 1
+
+
+def test_a_story_reaches_the_followers_of_its_stored_topics_on_the_second_try(package):
+    package.db.tables["portfolio"] = []
+    package.db.add("followed_topics", {"user_id": "u1", "category_id": "c-tech"})
+    match = TopicMatch([{"topic_id": "c-tech", "probability": 0.9, "matched": True}], "snap")
+    with _failing_table(package.db, "user_news_feed", "upsert"), \
+            patch("app.tasks.news_tasks.match_story", return_value=match):
+        _run([_article()], db=package.db)
+    with patch("app.tasks.news_tasks.match_story", side_effect=AssertionError("Snap was asked")):
+        _run([], db=package.db)
+    [entry] = package.db.rows("user_news_feed")
+    assert entry["topic_ids"] == ["c-tech"]
+
+
+def test_a_failed_delivery_does_not_hold_up_the_next_story(package):
+    with _failing_table(package.db, "user_news_feed", "upsert"):
+        result, _ = _run([_article(), _article("Other", "https://cnbc.com/b", "CNBC")], db=package.db)
+    assert result["processed"] == 2
+    assert all(a["delivery_pending_since"] for a in package.db.rows("articles"))
+
+
+def test_late_topics_whose_delivery_fails_are_delivered_in_the_next_cycle(package):
+    package.db.tables["portfolio"] = []
+    package.db.add("followed_topics", {"user_id": "u1", "category_id": "c-tech"})
+    match = TopicMatch([{"topic_id": "c-tech", "probability": 0.9, "matched": True}], "snap")
+    with patch("app.tasks.news_tasks.match_story", return_value=None):
+        _run([_article()], db=package.db)
+    with _failing_table(package.db, "user_news_feed", "upsert"), \
+            patch("app.tasks.news_tasks.match_story", return_value=match):
+        _run([], db=package.db)
+    assert package.db.rows("user_news_feed") == []
+
+    result, _ = _run([], db=package.db)
+    assert (result["late_deliveries"], result["late_topics"]) == (1, 0)
+    assert len(package.db.rows("user_news_feed")) == 1
+    assert package.provider.calls == 1
+
+
+def test_a_delivery_is_given_up_after_a_day(package):
+    with _failing_table(package.db, "user_news_feed", "upsert"):
+        _run([_article()], db=package.db)
+    article = package.db.rows("articles")[0]
+    article["delivery_pending_since"] = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+    result, _ = _run([], db=package.db)
+    assert result["late_deliveries"] == 0
+    assert article["delivery_pending_since"] is None
+    assert package.db.rows("user_news_feed") == []

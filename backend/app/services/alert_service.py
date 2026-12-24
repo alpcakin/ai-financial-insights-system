@@ -42,6 +42,8 @@ def generate_impact_alerts(
     asset_impacts: list[dict],
     ai_provider: str | None = None,
 ) -> int:
+    """Alert each user once per article. One user's failure does not stop the others;
+    it is raised at the end so that the story's delivery is tried again."""
     if not asset_impacts or not user_ids:
         return 0
 
@@ -65,7 +67,7 @@ def generate_impact_alerts(
 
     push_settings = batch_fetch_impact_push(db, user_ids)
 
-    created = 0
+    created = failed = 0
     for user_id in user_ids:
         if user_id in already_alerted:
             continue
@@ -103,9 +105,12 @@ def generate_impact_alerts(
                     )
                 created += 1
         except Exception as e:
+            failed += 1
             logger.error("Failed to create impact alert for user %s: %s", user_id, e)
 
     logger.info("Created %d impact alerts for article %s", created, article_id)
+    if failed:
+        raise RuntimeError(f"{failed} impact alerts failed for article {article_id}")
     return created
 
 

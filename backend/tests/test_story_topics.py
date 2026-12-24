@@ -3,7 +3,8 @@ from unittest.mock import patch
 
 from app.services import story_topics
 from app.services.story_topics import (
-    clear_pending,
+    DELIVERY_PENDING,
+    mark_delivered,
     match_story,
     model_match,
     pending_owners,
@@ -11,6 +12,7 @@ from app.services.story_topics import (
     question_sets,
     store_match,
     topic_followers,
+    topics_arrived,
 )
 from tests.fake_db import FakeDB
 
@@ -93,7 +95,11 @@ def test_waiting_stories_are_scoped_to_their_workspace_and_given_up_after_a_day(
     assert db.rows("articles", id="p-old")[0]["topics_pending_since"] is None
     assert [a["id"] for a in pending_stories(db, owner_id="u1")] == ["m-new"]
     assert pending_owners(db, ["u1", "u2"]) == {"u1"}
-    clear_pending(db, "m-new")
+    topics_arrived(db, "m-new")
+    assert pending_stories(db, owner_id="u1") == []
+    assert [a["id"] for a in pending_stories(db, owner_id="u1", marker=DELIVERY_PENDING)] == ["m-new"]
+    assert pending_owners(db, ["u1"]) == {"u1"}
+    mark_delivered(db, "m-new")
     assert pending_owners(db, ["u1"]) == set()
 
 

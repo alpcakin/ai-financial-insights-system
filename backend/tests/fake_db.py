@@ -150,7 +150,19 @@ class FakeDB:
 
     def rpc(self, name: str, params: dict):
         self.rpc_calls.append((name, params))
+        if name == "store_story":
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data=self._store_story(**params)))
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=list(self.rpc_data)))
+
+    def _store_story(self, p_lead, p_members, p_analyses, p_topics) -> dict:
+        """What migration 038 does with a story."""
+        lead = self.add("articles", p_lead)
+        for member in p_members:
+            self.add("articles", {**member, "owner_id": p_lead["owner_id"], "duplicate_of": lead["id"]})
+        analyses = [dict(self.add("article_analyses", {**row, "article_id": lead["id"]})) for row in p_analyses]
+        for row in p_topics:
+            self.add("article_topics", {**row, "article_id": lead["id"]})
+        return {"article_id": lead["id"], "analyses": analyses}
 
     def rows(self, table: str, **match) -> list[dict]:
         return [r for r in self.tables.get(table, []) if all(r.get(k) == v for k, v in match.items())]

@@ -716,6 +716,42 @@ def test_when_snap_is_down_the_story_waits_and_arrives_later_without_a_new_analy
     assert world.providers["u1-m1"].calls == 1
 
 
+# ── A story cut short ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("step", ["distribute_owned_article", "send_impact_alerts", "mark_delivered"])
+def test_a_delivery_that_fails_is_finished_in_the_next_pass_without_a_new_analysis(world, step):
+    with patch(f"app.tasks.manual_tasks.{step}", side_effect=RuntimeError("connection lost")):
+        world.run()
+    assert world.db.rows("articles")[0]["delivery_pending_since"]
+
+    world.feeds[URL] = _rss()
+    world.run()
+    assert world.providers["u1-m1"].calls == 1
+    assert world.db.rows("articles")[0]["delivery_pending_since"] is None
+    assert len(world.db.rows("user_news_feed")) == 1
+    assert len(world.db.rows("alerts", alert_type="impact")) == 1
+
+
+def test_a_story_no_model_could_analyze_still_appears_on_the_second_try(world):
+    world.providers["u1-m1"] = _provider("u1-m1", answer="not json")
+    with patch("app.tasks.manual_tasks.deliver_unanalyzed", side_effect=RuntimeError("connection lost")):
+        world.run()
+    calls = world.providers["u1-m1"].calls
+    world.run()
+    assert world.providers["u1-m1"].calls == calls
+    assert len(world.db.rows("user_news_feed", user_id="u1")) == 1
+
+
+def test_a_retried_delivery_stays_with_its_owner(world):
+    _add_user(world, "u2")
+    with patch("app.tasks.manual_tasks.distribute_owned_article", side_effect=RuntimeError("connection lost")):
+        world.run()
+    world.run()
+    for user_id in ("u1", "u2"):
+        own = world.db.rows("articles", owner_id=user_id)[0]
+        assert [e["user_id"] for e in world.db.rows("user_news_feed", article_id=own["id"])] == [user_id]
+
+
 # ── Feed level ───────────────────────────────────────────────────────────────
 
 def test_a_low_story_reaches_an_owner_who_sees_low_stories_without_an_alert(world):

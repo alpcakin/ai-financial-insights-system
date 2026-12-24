@@ -17,6 +17,7 @@ from app.services.alert_service import (
 )
 from app.services.notification_service import batch_fetch_fcm_tokens
 from tests.catalog import CATALOG, catalog_row
+from tests.fake_db import FakeDB
 from tests.conftest import chain_mock, make_db
 
 
@@ -591,3 +592,26 @@ def test_register_token_keeps_other_preferences():
         {"notification_preferences": {"impact_alerts": True, "fcm_token": "tok"}}
     )
     db.table.return_value.update.return_value.eq.assert_called_once_with("id", "u1")
+
+
+def test_one_users_failed_alert_does_not_stop_the_others_and_is_reported():
+    db = FakeDB(portfolio=[{"user_id": u, "asset_symbol": "AAPL"} for u in ("u1", "u2")])
+    real = db.table
+
+    def table(name):
+        query = real(name)
+        insert = query.insert
+
+        def refuse_u1(row):
+            if row["user_id"] == "u1":
+                raise RuntimeError("connection lost")
+            return insert(row)
+        query.insert = refuse_u1
+        return query
+
+    with patch.object(db, "table", side_effect=table), pytest.raises(RuntimeError):
+        generate_impact_alerts(db, "article-1", {"u1", "u2"}, _SEVERE)
+    assert [a["user_id"] for a in db.rows("alerts")] == ["u2"]
+
+    assert generate_impact_alerts(db, "article-1", {"u1", "u2"}, _SEVERE) == 1
+    assert sorted(a["user_id"] for a in db.rows("alerts")) == ["u1", "u2"]

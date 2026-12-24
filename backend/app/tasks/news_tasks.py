@@ -18,17 +18,22 @@ from app.services.company_changes import (
     updates_enabled,
 )
 from app.services.dedup_service import Story, assign_stories
-from app.services.feed_service import distribute_article
+from app.services.feed_service import delivered_to, distribute_article
 from app.services.news_service import fetch_articles, filter_new_articles
 from app.services.story_topics import (
-    clear_pending,
+    DELIVERY_PENDING,
+    TopicMatch,
+    mark_delivered,
+    match_rows,
     match_story,
     model_match,
     now_iso,
     pending_stories,
     question_sets,
     store_match,
+    stored_matches,
     topic_followers,
+    topics_arrived,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,11 +46,10 @@ MAX_REPORTS_PER_ANALYSIS = 5
 stop_requested = threading.Event()
 
 
-def _analysis_row(article_id: str, analysis: dict) -> dict:
+def _analysis_row(analysis: dict) -> dict:
     label = {"provider_label": analysis["provider_label"]} if analysis.get("provider_label") else {}
     return {
         **label,
-        "article_id": article_id,
         "provider": analysis["provider"],
         "model": analysis.get("model"),
         "summary": analysis.get("summary"),
@@ -79,32 +83,26 @@ def report_of(article: dict) -> dict:
 
 
 def store_story(
-    db, story: Story, analyses: dict[str, dict], owner_id: str | None = None, topics_pending: bool = False,
-    changes_pending: bool = False,
-) -> tuple[str | None, list[dict]]:
-    """Store a story's articles and analyses in one workspace. Returns the lead's id and the analysis rows."""
-    scope = {"owner_id": owner_id} if owner_id else {}
-    pending = {"topics_pending_since": now_iso()} if topics_pending else {}
-    if changes_pending:
-        pending["changes_pending_since"] = now_iso()
+    db, story: Story, analyses: dict[str, dict], topics: TopicMatch | None, owner_id: str | None = None,
+    topics_pending: bool = False, changes_pending: bool = False,
+) -> tuple[str, list[dict]]:
+    """Store a story's articles, analyses and topics in one workspace, all or none of
+    them (migration 038), and mark it as waiting for its delivery. Returns the lead's
+    id and the analysis rows."""
+    now = now_iso()
     grouped = story.members[: MAX_REPORTS_PER_ANALYSIS - 1]
-    inserted = db.table("articles").insert(
-        article_row(story.lead, analyzed_report_count=1 + len(grouped), **scope, **pending)
-    ).execute().data
-    if not inserted:
-        logger.error("Failed to store article: %s", story.lead["url"])
-        return None, []
-    article_id = inserted[0]["id"]
-
-    if story.members:
-        db.table("articles").insert([
-            article_row(m, duplicate_of=article_id, duplicate_similarity=m["duplicate_similarity"], **scope)
-            for m in story.members
-        ]).execute()
-
-    rows = [_analysis_row(article_id, a) for a in analyses.values()]
-    stored = (db.table("article_analyses").insert(rows).execute().data or []) if rows else []
-    return article_id, stored
+    lead = article_row(story.lead, analyzed_report_count=1 + len(grouped), owner_id=owner_id)
+    if topics_pending:
+        lead["topics_pending_since"] = now
+    if changes_pending:
+        lead["changes_pending_since"] = now
+    stored = db.rpc("store_story", {
+        "p_lead": {**lead, "delivery_pending_since": now},
+        "p_members": [article_row(m, duplicate_similarity=m["duplicate_similarity"]) for m in story.members],
+        "p_analyses": [_analysis_row(a) for a in analyses.values()],
+        "p_topics": match_rows(topics) if topics else [],
+    }).execute().data
+    return stored["article_id"], stored["analyses"]
 
 
 def send_impact_alerts(db, article_id: str, stored: list[dict], assignments: dict[str, set[str]]) -> None:
@@ -119,6 +117,30 @@ def send_impact_alerts(db, article_id: str, stored: list[dict], assignments: dic
                 db, article_id, user_ids, impacts,
                 ai_provider=analysis.get("provider_label") or analysis["provider"],
             )
+
+
+def _deliver(db, article_id: str, stored: list[dict], matched_ids: set[str], default_provider, retry=False) -> None:
+    """Give a stored package story to its users and alert them. A retry also looks at
+    those who already have the story: the first try may have stopped before their alert."""
+    assignments = distribute_article(
+        db, article_id, stored, default_provider, topic_followers(db, matched_ids),
+    )
+    send_impact_alerts(db, article_id, stored, delivered_to(db, article_id) if retry else assignments)
+    mark_delivered(db, article_id)
+
+
+def try_delivery(article_id: str, deliver, *args, **kwargs) -> bool:
+    """A delivery that fails leaves the story marked, and the next cycle tries it again."""
+    try:
+        deliver(*args, **kwargs)
+    except Exception as e:
+        logger.error("Delivery of story %s failed, retrying next cycle: %s", article_id, type(e).__name__)
+        return False
+    return True
+
+
+def analyses_of(db, article_id: str) -> list[dict]:
+    return db.table("article_analyses").select("*").eq("article_id", article_id).execute().data
 
 
 def analyze_with_topics(
@@ -176,16 +198,10 @@ def _process_story(db, story: Story, asset_pool, questions, default_provider, ch
     changes_pending = updates_enabled() and is_candidate(story_text(lead, reports), changes)
     # Even a low story waits for its topics: some users see low stories too.
     article_id, stored = store_story(
-        db, story, analyses, topics_pending=topics is None, changes_pending=changes_pending,
+        db, story, analyses, topics, topics_pending=topics is None, changes_pending=changes_pending,
     )
-    if article_id is None:
-        return "failed"
-    if topics is not None:
-        store_match(db, article_id, topics)
-
-    followers = topic_followers(db, topics.matched_ids) if topics else {}
-    assignments = distribute_article(db, article_id, stored, default_provider, followers)
-    send_impact_alerts(db, article_id, stored, assignments)
+    matched_ids = topics.matched_ids if topics else set()
+    try_delivery(article_id, _deliver, db, article_id, stored, matched_ids, default_provider)
 
     if not any(qualifies(a) for a in analyses.values()):
         severities = {name: a["severity"] for name, a in analyses.items()}
@@ -208,14 +224,26 @@ def _retry_pending_topics(db, questions, default_provider) -> int:
         if topics is None:
             break
         store_match(db, article["id"], topics)
-        clear_pending(db, article["id"])
-        stored = db.table("article_analyses").select("*").eq("article_id", article["id"]).execute().data
-        assignments = distribute_article(
-            db, article["id"], stored, default_provider, topic_followers(db, topics.matched_ids),
+        topics_arrived(db, article["id"])
+        stored = analyses_of(db, article["id"])
+        try_delivery(
+            article["id"], _deliver, db, article["id"], stored, topics.matched_ids, default_provider,
+            retry=True,
         )
-        send_impact_alerts(db, article["id"], stored, assignments)
         done += 1
     return done
+
+
+def _retry_pending_deliveries(db, default_provider) -> int:
+    """Finish package stories whose delivery failed or was cut short, from what is
+    stored: no model is asked again."""
+    def redeliver(article_id: str) -> None:
+        _deliver(
+            db, article_id, analyses_of(db, article_id), stored_matches(db, article_id), default_provider, retry=True,
+        )
+
+    waiting = pending_stories(db, marker=DELIVERY_PENDING)
+    return sum(try_delivery(article["id"], redeliver, article["id"]) for article in waiting)
 
 
 def _check_company_changes(db) -> int:
@@ -256,7 +284,8 @@ def _process_new_articles(db, new_articles, questions, default_provider, summary
 
 def process_news_cycle():
     summary = {
-        "processed": 0, "low_severity": 0, "failed": 0, "attached": 0, "late_topics": 0, "change_checks": 0,
+        "processed": 0, "low_severity": 0, "failed": 0, "attached": 0, "late_deliveries": 0, "late_topics": 0,
+        "change_checks": 0,
     }
     db = get_db()
     registry = get_registry()
@@ -266,6 +295,7 @@ def process_news_cycle():
 
     questions = question_sets(db)
     default_provider = registry.default.name if registry.default else None
+    summary["late_deliveries"] = _retry_pending_deliveries(db, default_provider)
     summary["late_topics"] = _retry_pending_topics(db, questions, default_provider)
 
     articles = fetch_articles()
