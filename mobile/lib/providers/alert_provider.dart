@@ -8,13 +8,17 @@ final alertRepositoryProvider =
 
 class AlertState {
   final List<AlertItem> alerts;
+  final int total;
   final bool isLoading;
+  final bool isLoadingMore;
   final String? error;
   final bool hasMore;
 
   const AlertState({
     this.alerts = const [],
+    this.total = 0,
     this.isLoading = false,
+    this.isLoadingMore = false,
     this.error,
     this.hasMore = true,
   });
@@ -23,14 +27,18 @@ class AlertState {
 
   AlertState copyWith({
     List<AlertItem>? alerts,
+    int? total,
     bool? isLoading,
+    bool? isLoadingMore,
     String? error,
     bool? hasMore,
     bool clearError = false,
   }) =>
       AlertState(
         alerts: alerts ?? this.alerts,
+        total: total ?? this.total,
         isLoading: isLoading ?? this.isLoading,
+        isLoadingMore: isLoadingMore ?? this.isLoadingMore,
         error: clearError ? null : error ?? this.error,
         hasMore: hasMore ?? this.hasMore,
       );
@@ -52,6 +60,7 @@ class AlertNotifier extends StateNotifier<AlertState> {
       );
       state = state.copyWith(
         alerts: response.alerts,
+        total: response.total,
         isLoading: false,
         hasMore: response.alerts.length >= _pageSize,
       );
@@ -60,6 +69,34 @@ class AlertNotifier extends StateNotifier<AlertState> {
     } catch (_) {
       state = state.copyWith(
           isLoading: false, error: 'Network error. Please try again.');
+    }
+  }
+
+  Future<void> loadMore(String token) async {
+    if (state.isLoading || state.isLoadingMore || !state.hasMore) return;
+    final before = state.alerts;
+    state = state.copyWith(isLoadingMore: true);
+    try {
+      final response = await _repository.getAlerts(
+        token,
+        limit: _pageSize,
+        offset: before.length,
+      );
+      if (!mounted) return;
+      // The list was reloaded or marked read meanwhile, so this page may not fit it.
+      if (!identical(state.alerts, before)) {
+        state = state.copyWith(isLoadingMore: false);
+        return;
+      }
+      final seen = before.map((a) => a.id).toSet();
+      state = state.copyWith(
+        alerts: [...before, ...response.alerts.where((a) => seen.add(a.id))],
+        total: response.total,
+        isLoadingMore: false,
+        hasMore: response.alerts.length >= _pageSize,
+      );
+    } catch (_) {
+      if (mounted) state = state.copyWith(isLoadingMore: false);
     }
   }
 

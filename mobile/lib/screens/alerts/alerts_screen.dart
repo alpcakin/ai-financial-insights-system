@@ -14,14 +14,29 @@ class AlertsScreen extends ConsumerStatefulWidget {
 }
 
 class _AlertsScreenState extends ConsumerState<AlertsScreen> {
+  final _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final token = ref.read(authProvider).token ?? '';
       await ref.read(alertProvider.notifier).load(token);
       ref.read(alertProvider.notifier).markAllRead(token);
     });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scroll.position.extentAfter < 400) {
+      ref.read(alertProvider.notifier).loadMore(ref.read(authProvider).token ?? '');
+    }
   }
 
   Future<void> _refresh() async {
@@ -32,7 +47,7 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(alertProvider);
-    final count = state.alerts.length;
+    final count = state.total;
 
     return Scaffold(
       appBar: AppBar(
@@ -109,10 +124,17 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
                     ],
                   )
                 : ListView.builder(
+                    controller: _scroll,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.only(top: 8, bottom: 24),
-                    itemCount: state.alerts.length,
+                    itemCount: state.alerts.length + (state.isLoadingMore ? 1 : 0),
                     itemBuilder: (context, index) {
+                      if (index == state.alerts.length) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
                       final alert = state.alerts[index];
                       return AlertCard(alert: alert, onTap: alertTarget(context, ref, alert));
                     },

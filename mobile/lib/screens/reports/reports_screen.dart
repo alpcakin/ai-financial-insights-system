@@ -18,7 +18,26 @@ class ReportsScreen extends ConsumerStatefulWidget {
 }
 
 class _ReportsScreenState extends ConsumerState<ReportsScreen> {
+  final _scroll = ScrollController();
   String? _expandedId;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scroll.position.extentAfter < 400) {
+      ref.read(reportProvider.notifier).loadMore(ref.read(authProvider).token ?? '');
+    }
+  }
 
   Future<void> _refresh() async {
     final token = ref.read(authProvider).token ?? '';
@@ -92,9 +111,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                       ],
                     )
                   : ListView.builder(
+                      controller: _scroll,
                       padding: const EdgeInsets.only(top: 8, bottom: 24),
-                      itemCount: state.reports.length,
+                      itemCount: state.reports.length + (state.isLoadingMore ? 1 : 0),
                       itemBuilder: (context, index) {
+                        if (index == state.reports.length) {
+                          return const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        }
                         final report = state.reports[index];
                         final isExpanded = _expandedId == report.id;
                         return _ReportCard(
