@@ -225,7 +225,33 @@ def test_export_selects_existing_topic_columns():
     db.table.side_effect = table
     export_user_data(db, _USER)
     # followed_topics has created_at, not followed_at (001_initial_schema.sql)
-    assert tables["followed_topics"].select.call_args.args[0] == "category_id, source, created_at"
+    assert tables["followed_topics"].select.call_args.args[0] == "source, created_at, categories(name, kind)"
+
+
+def test_export_names_followed_topics_and_includes_report_content():
+    content = {"top_articles": [{"title": "Apple raises prices"}], "total_change_pct": 1.2}
+    db = make_db({
+        "portfolio": [],
+        "watchlist": [],
+        "alerts": [],
+        "followed_topics": [
+            {"source": "manual", "created_at": "2026-11-01", "categories": {"name": "Chip export rules", "kind": "topic"}},
+        ],
+        "reports": [{"report_type": "weekly", "period_start": "2026-11-01", "period_end": "2026-11-08", "content": content}],
+    })
+    result = export_user_data(db, _USER)
+    assert result["followed_topics"] == [
+        {"name": "Chip export rules", "kind": "topic", "source": "manual", "created_at": "2026-11-01"},
+    ]
+    assert result["reports"][0]["content"] == content
+
+
+def test_export_asks_for_report_content():
+    db = make_db({})
+    tables = {}
+    db.table.side_effect = lambda name: tables.setdefault(name, chain_mock([]))
+    export_user_data(db, _USER)
+    assert "content" in tables["reports"].select.call_args.args[0]
 
 
 def test_export_includes_ai_provider():

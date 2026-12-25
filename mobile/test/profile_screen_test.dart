@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:financial_insights/data/models/manual_models.dart';
 import 'package:financial_insights/data/models/news_models.dart';
 import 'package:financial_insights/data/models/topic_models.dart';
@@ -17,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:share_plus/share_plus.dart';
 
 class _FakeManual extends ManualNotifier {
   final List<Map<String, bool?>> updates = [];
@@ -65,8 +69,11 @@ class _FakeNews extends NewsRepository {
 
 class _FakeUser extends UserNotifier {
   final List<String?> feedLevels = [];
+  final Map<String, dynamic>? export;
+  final Completer<void>? exportGate;
+  int exports = 0;
 
-  _FakeUser() : super(UserRepository()) {
+  _FakeUser({this.export, this.exportGate}) : super(UserRepository()) {
     state = const UserState(
       profile: UserProfile(
         id: 'u1',
@@ -84,6 +91,13 @@ class _FakeUser extends UserNotifier {
 
   @override
   Future<void> loadProviders(String token) async {}
+
+  @override
+  Future<Map<String, dynamic>> exportData(String token) async {
+    exports++;
+    await exportGate?.future;
+    return export ?? (throw const UserException('Failed to export data'));
+  }
 
   @override
   Future<void> updatePreferences(
@@ -233,5 +247,66 @@ void main() {
     await tester.pump();
     expect(user.feedLevels, ['low']);
     expect(tester.takeException(), isNull);
+  });
+
+  group('export my data', () {
+    Future<List<ShareParams>> pump(WidgetTester tester, _FakeUser user) async {
+      final shared = <ShareParams>[];
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          manualProvider.overrideWith((ref) => _FakeManual(const ManualState(settings: _bothOn))),
+          userProvider.overrideWith((ref) => user),
+          newsRepositoryProvider.overrideWithValue(_FakeNews()),
+          topicProvider.overrideWith((ref) => _FakeTopics()),
+          shareProvider.overrideWithValue((params) async {
+            shared.add(params);
+            return const ShareResult('', ShareResultStatus.success);
+          }),
+        ],
+        child: const MaterialApp(home: ProfileScreen()),
+      ));
+      await tester.pump();
+      await tester.scrollUntilVisible(find.text('Export my data'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(find.text('Export my data'));
+      await tester.pump();
+      return shared;
+    }
+
+    testWidgets('hands the data over as a JSON file', (tester) async {
+      const data = {
+        'profile': {'email': 'someone@example.com'},
+        'followed_topics': [
+          {'name': 'Çip ihracatı', 'kind': 'topic'},
+        ],
+      };
+      final shared = await pump(tester, _FakeUser(export: data));
+      await tester.tap(find.text('Export my data'));
+      await tester.pump();
+      expect(shared.single.fileNameOverrides!.single, matches(r'^financial-insights-data-\d{4}-\d{2}-\d{2}\.json$'));
+      final file = shared.single.files!.single;
+      expect(file.mimeType, 'application/json');
+      expect(jsonDecode(utf8.decode(await file.readAsBytes())), data);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('says so when the data cannot be read and shares nothing', (tester) async {
+      final shared = await pump(tester, _FakeUser());
+      await tester.tap(find.text('Export my data'));
+      await tester.pump();
+      expect(shared, isEmpty);
+      expect(find.text('Failed to export data. Please try again.'), findsOneWidget);
+    });
+
+    testWidgets('a second tap while the file is prepared does nothing', (tester) async {
+      final gate = Completer<void>();
+      final user = _FakeUser(export: const {}, exportGate: gate);
+      final shared = await pump(tester, user);
+      await tester.tap(find.text('Export my data'));
+      await tester.tap(find.text('Export my data'));
+      gate.complete();
+      await tester.pump();
+      expect(user.exports, 1);
+      expect(shared.length, 1);
+    });
   });
 }

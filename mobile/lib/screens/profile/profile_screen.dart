@@ -1,6 +1,10 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../data/models/manual_models.dart';
 import '../../providers/auth_provider.dart';
@@ -22,6 +26,8 @@ const _neutralSoft = Color(0xFFF1F5F9);
 const _warning = Color(0xFFB45309);
 const _danger = Color(0xFFEF4444);
 
+final shareProvider = Provider<Future<ShareResult> Function(ShareParams)>((_) => SharePlus.instance.share);
+
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
@@ -38,6 +44,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _updatingImpact = false;
   bool _updatingImpactLevel = false;
   bool _updatingVolatility = false;
+  bool _exporting = false;
 
   @override
   void initState() {
@@ -160,19 +167,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  /// Opens the share sheet with a JSON file. A browser that cannot share files
+  /// downloads it instead.
   Future<void> _exportData() async {
+    if (_exporting) return;
+    _exporting = true;
     final token = ref.read(authProvider).token ?? '';
+    final share = ref.read(shareProvider);
     try {
-      await ref.read(userProvider.notifier).exportData(token);
-      if (!mounted) return;
+      final data = await ref.read(userProvider.notifier).exportData(token);
+      final day = DateTime.now().toIso8601String().substring(0, 10);
+      final fileName = 'financial-insights-data-$day.json';
+      final bytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(data));
+      await share(ShareParams(
+        files: [XFile.fromData(bytes, mimeType: 'application/json', name: fileName)],
+        fileNameOverrides: [fileName],
+      ));
+      if (!mounted || !kIsWeb) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Your data has been exported successfully.')),
+        const SnackBar(content: Text('Your data has been exported.')),
       );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Failed to export data. Please try again.')),
       );
+    } finally {
+      _exporting = false;
     }
   }
 
