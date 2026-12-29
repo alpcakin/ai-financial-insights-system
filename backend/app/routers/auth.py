@@ -71,7 +71,7 @@ def _reset_form_html(token: str, error: str = "") -> str:
             Enter a new password for your account.
         </p>
         {error_block}
-        <form method="POST" action="/auth/reset-password">
+        <form method="POST" action="reset-password">
             <input type="hidden" name="token" value="{html_lib.escape(token)}">
             <div style="margin-bottom:16px;">
                 <label style="display:block;font-size:13px;color:#475569;margin-bottom:6px;">

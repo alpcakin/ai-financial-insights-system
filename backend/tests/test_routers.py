@@ -48,6 +48,20 @@ ALERT_ROW = {
 }
 
 
+# ── Health ───────────────────────────────────────────────────────────────────
+
+def test_health_200(auth_client, mock_db):
+    mock_db.table.side_effect = lambda _: chain_mock([])
+    r = auth_client.get("/health")
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok"}
+
+
+def test_health_503_when_the_database_is_unreachable(auth_client, mock_db):
+    mock_db.table.side_effect = ConnectionError("refused")
+    assert auth_client.get("/health").status_code == 503
+
+
 # ── Auth ─────────────────────────────────────────────────────────────────────
 
 def test_register_201(auth_client, mock_db):
@@ -396,6 +410,8 @@ def test_reset_password_page_valid_token(auth_client, mock_db):
     }])
     r = auth_client.get("/auth/reset-password?token=valid-token")
     assert r.status_code == 200
+    # Relative, so the form also works behind a proxy that serves the API under /api.
+    assert 'action="reset-password"' in r.text
 
 
 def test_reset_password_page_expired_token(auth_client, mock_db):

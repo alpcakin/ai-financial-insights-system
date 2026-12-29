@@ -279,6 +279,25 @@ docker compose up --build
 
 The compose file mounts `backend/firebase-service-account.json` into the container, so place it there first; push notifications need it. The image runs a single uvicorn worker because the scheduled jobs run inside the app.
 
+The port is open only to the machine itself. To reach the backend from a phone on the same network, start it with `BIND_ADDRESS=0.0.0.0 docker compose up`.
+
+**On a server**, put an HTTPS reverse proxy on the same machine in front of port 8000 and set `BACKEND_URL` in `backend/.env` to the public address of the API; the links in the emails start with it. The rate limits read the client's address from the proxy's `X-Forwarded-For` header, so keep port 8000 closed to the internet. With [Caddy](https://caddyserver.com), serving the API under `/api` and the web build on the same address:
+
+```
+your-domain.example {
+    handle_path /api/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle {
+        root * /srv/web
+        try_files {path} /index.html
+        file_server
+    }
+}
+```
+
+`GET /health` answers 200 when the backend reaches the database and 503 when it does not, so an uptime monitor can watch it. Docker marks the container unhealthy in that case but does not restart it.
+
 **Without Docker** (Python 3.12):
 
 ```bash

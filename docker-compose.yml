@@ -2,8 +2,18 @@ services:
   backend:
     build: ./backend
     env_file: ./backend/.env
+    environment:
+      # The port below is only open to this machine, so the proxy on it is the only
+      # one that can send X-Forwarded-For. The rate limits need the client's address.
+      FORWARDED_ALLOW_IPS: "*"
     ports:
-      - "8000:8000"
+      - "${BIND_ADDRESS:-127.0.0.1}:8000:8000"
     volumes:
       - ./backend/firebase-service-account.json:/app/firebase-service-account.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=10)"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped

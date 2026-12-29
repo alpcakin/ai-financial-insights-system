@@ -7,10 +7,12 @@ logging.basicConfig(
     format="%(asctime)s %(name)s %(levelname)s %(message)s",
 )
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from supabase import Client
 
 from app.core.config import settings
+from app.core.database import get_db
 from app.routers import auth, portfolio, watchlist, users
 from app.routers import feed, alerts, manual, reports, topics, assets
 
@@ -20,7 +22,6 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from apscheduler.schedulers.background import BackgroundScheduler
-    from app.core.database import get_db
     from app.tasks.manual_tasks import process_manual_cycle, shutdown_manual_workers
     from app.tasks.news_tasks import process_news_cycle, stop_requested
     from app.tasks.report_tasks import generate_weekly_reports
@@ -173,5 +174,10 @@ app.include_router(manual.router)
 
 
 @app.get("/health")
-def health():
+def health(db: Client = Depends(get_db)):
+    try:
+        db.table("users").select("id").limit(1).execute()
+    except Exception as e:
+        logger.error("Health check failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Database unavailable")
     return {"status": "ok"}
