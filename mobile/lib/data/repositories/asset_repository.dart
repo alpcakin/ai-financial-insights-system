@@ -47,6 +47,13 @@ class AssetRepository {
     return list.map((e) => AssetCandidate.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  /// The currency the asset is bought in, such as "HUF" for a Budapest share.
+  Future<String> getCurrency(String token, String symbol) async {
+    final uri = Uri.parse('${AppConstants.baseUrl}/assets/${Uri.encodeComponent(symbol)}/currency');
+    final response = await http.get(uri, headers: _headers(token)).timeout(_timeout);
+    return _decode(response, 'Failed to load the currency')['currency'] as String;
+  }
+
   Future<AssetInfo> add(String token, String symbol) async {
     final response = await http
         .post(

@@ -74,3 +74,14 @@ class PortfolioResponse {
         totalDailyChangePct: (json['total_daily_change_pct'] as num).toDouble(),
       );
 }
+
+/// What the portfolio was worth at one daily close.
+class PortfolioPoint {
+  final DateTime date;
+  final double value;
+
+  const PortfolioPoint(this.date, this.value);
+
+  factory PortfolioPoint.fromJson(Map<String, dynamic> json) =>
+      PortfolioPoint(DateTime.parse(json['day'] as String), (json['value'] as num).toDouble());
+}

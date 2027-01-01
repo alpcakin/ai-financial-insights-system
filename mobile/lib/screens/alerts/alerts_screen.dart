@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/format.dart';
+import '../../core/theme.dart';
 import '../../providers/alert_provider.dart';
 import '../../providers/auth_provider.dart';
-import 'alert_card.dart';
+import '../../widgets/layout.dart';
+import 'alert_row.dart';
 
 class AlertsScreen extends ConsumerStatefulWidget {
   const AlertsScreen({super.key});
@@ -16,15 +18,17 @@ class AlertsScreen extends ConsumerStatefulWidget {
 class _AlertsScreenState extends ConsumerState<AlertsScreen> {
   final _scroll = ScrollController();
 
+  /// Opening the list marks everything read on the server; what was new keeps its
+  /// mark until the screen is left.
+  Set<String> _new = const {};
+
+  String get _token => ref.read(authProvider).token ?? '';
+
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final token = ref.read(authProvider).token ?? '';
-      await ref.read(alertProvider.notifier).load(token);
-      ref.read(alertProvider.notifier).markAllRead(token);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
@@ -33,113 +37,82 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_scroll.position.extentAfter < 400) {
-      ref.read(alertProvider.notifier).loadMore(ref.read(authProvider).token ?? '');
-    }
+  Future<void> _load() async {
+    final notifier = ref.read(alertProvider.notifier);
+    final token = _token;
+    await notifier.load(token);
+    if (!mounted) return;
+    final unread = ref.read(alertProvider).alerts.where((a) => !a.isRead).map((a) => a.id);
+    setState(() => _new = {..._new, ...unread});
+    await notifier.markAllRead(token);
   }
 
-  Future<void> _refresh() async {
-    final token = ref.read(authProvider).token ?? '';
-    await ref.read(alertProvider.notifier).refresh(token);
+  void _onScroll() {
+    if (_scroll.position.extentAfter < 400) ref.read(alertProvider.notifier).loadMore(_token);
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(alertProvider);
-    final count = state.total;
+    final alerts = state.alerts;
 
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            Text(
-              'Alerts',
-              style: GoogleFonts.inter(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: const Color(0xFF0F172A),
-              ),
-            ),
-            if (count > 0) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEF4444),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '$count',
-                  style: GoogleFonts.inter(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+      appBar: AppBar(title: const Text('Alerts'), titleSpacing: 0),
       body: RefreshIndicator(
-        onRefresh: _refresh,
-        color: const Color(0xFF3B82F6),
-        child: state.isLoading && state.alerts.isEmpty
-            ? const Center(child: CircularProgressIndicator())
-            : state.alerts.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 80),
-                        child: Center(
-                          child: Column(
-                            children: [
-                              const Icon(Icons.notifications_outlined,
-                                  size: 48, color: Color(0xFFCBD5E1)),
-                              const SizedBox(height: 12),
-                              Text(
-                                'No alerts yet',
-                                style: GoogleFonts.inter(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF475569),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                "You'll be notified when something important happens",
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.inter(
-                                  fontSize: 13,
-                                  color: const Color(0xFF94A3B8),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : ListView.builder(
-                    controller: _scroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.only(top: 8, bottom: 24),
-                    itemCount: state.alerts.length + (state.isLoadingMore ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (index == state.alerts.length) {
-                        return const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: Center(child: CircularProgressIndicator()),
-                        );
-                      }
-                      final alert = state.alerts[index];
-                      return AlertCard(alert: alert, onTap: alertTarget(context, ref, alert));
-                    },
-                  ),
+        onRefresh: _load,
+        child: ListView.builder(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 32),
+          itemCount: alerts.isEmpty ? 1 : alerts.length + (state.isLoadingMore ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (alerts.isEmpty) {
+              if (state.isLoading) return const LoadingRows();
+              if (state.error != null) {
+                return StateMessage.error(title: 'Your alerts did not load', detail: state.error!, onRetry: _load);
+              }
+              return const StateMessage(
+                icon: Icons.notifications_none_rounded,
+                title: 'No alerts yet',
+                detail: 'You get one when high-impact news or an unusual price move touches an asset '
+                    'in your portfolio or watchlist.',
+              );
+            }
+            if (index == alerts.length) return const LoadingMore();
+            final alert = alerts[index];
+            final day = dayLabel(alert.createdAt);
+            final opensDay = index == 0 || dayLabel(alerts[index - 1].createdAt) != day;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (opensDay) DayHeader(day) else const Divider(indent: pageMargin, endIndent: pageMargin),
+                AlertRow(
+                  alert: alert,
+                  isNew: !alert.isRead || _new.contains(alert.id),
+                  onTap: alertTarget(context, ref, alert),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
+}
+
+/// Splits a long dated list into days.
+class DayHeader extends StatelessWidget {
+  final String label;
+
+  const DayHeader(this.label, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(pageMargin, 16, pageMargin, 0),
+        child: Container(
+          padding: const EdgeInsets.only(top: 8),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: context.colors.ink, width: 2))),
+          child: Semantics(header: true, child: Text(label, style: context.text.titleSmall)),
+        ),
+      );
 }

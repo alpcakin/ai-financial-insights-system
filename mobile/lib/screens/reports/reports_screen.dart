@@ -1,382 +1,107 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/format.dart';
 import '../../core/money.dart';
 import '../../core/severity.dart';
+import '../../core/theme.dart';
 import '../../data/models/report_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/report_provider.dart';
 import '../../widgets/advice_notice.dart';
+import '../../widgets/impact.dart';
+import '../../widgets/layout.dart';
 import '../news/article_widgets.dart';
 
+/// The weekly reports. The latest one is open; the weeks above it switch to another.
 class ReportsScreen extends ConsumerStatefulWidget {
-  const ReportsScreen({super.key});
+  final ScrollController? scroll;
+
+  const ReportsScreen({super.key, this.scroll});
 
   @override
   ConsumerState<ReportsScreen> createState() => _ReportsScreenState();
 }
 
 class _ReportsScreenState extends ConsumerState<ReportsScreen> {
-  final _scroll = ScrollController();
-  String? _expandedId;
+  final _weeks = ScrollController();
+  String? _selectedId;
+
+  String get _token => ref.read(authProvider).token ?? '';
 
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_onScroll);
+    _weeks.addListener(() {
+      if (_weeks.position.extentAfter < 200) ref.read(reportProvider.notifier).loadMore(_token);
+    });
   }
 
   @override
   void dispose() {
-    _scroll.dispose();
+    _weeks.dispose();
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_scroll.position.extentAfter < 400) {
-      ref.read(reportProvider.notifier).loadMore(ref.read(authProvider).token ?? '');
-    }
-  }
-
-  Future<void> _refresh() async {
-    final token = ref.read(authProvider).token ?? '';
-    await ref.read(reportProvider.notifier).load(token);
-  }
-
-  static const _months = [
-    '', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-  ];
-
-  String _formatPeriod(String start, String end) {
-    final s = DateTime.tryParse(start);
-    final e = DateTime.tryParse(end);
-    if (s == null || e == null) return '$start – $end';
-    return '${_months[s.month]} ${s.day} – ${_months[e.month]} ${e.day}';
-  }
+  Future<void> _refresh() => ref.read(reportProvider.notifier).load(_token);
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(reportProvider);
+    final reports = state.reports;
+    final selected = reports.where((r) => r.id == _selectedId).firstOrNull ?? reports.firstOrNull;
 
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Text(
-          'Reports',
-          style: GoogleFonts.inter(
-            fontSize: 22,
-            fontWeight: FontWeight.w800,
-            color: const Color(0xFF0F172A),
-          ),
-        ),
-      ),
-      body: state.isLoading && state.reports.isEmpty
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: state.reports.isEmpty
-                  ? ListView(
-                      children: [
-                        Center(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 64),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.bar_chart_rounded,
-                                    size: 48, color: Color(0xFFCBD5E1)),
-                                const SizedBox(height: 12),
-                                Text(
-                                  'No reports yet',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF475569),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Reports are generated automatically every Sunday',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    color: const Color(0xFF94A3B8),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.only(top: 8, bottom: 24),
-                      itemCount: state.reports.length + (state.isLoadingMore ? 1 : 0),
-                      itemBuilder: (context, index) {
-                        if (index == state.reports.length) {
-                          return const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            child: Center(child: CircularProgressIndicator()),
-                          );
-                        }
-                        final report = state.reports[index];
-                        final isExpanded = _expandedId == report.id;
-                        return _ReportCard(
-                          report: report,
-                          isLatest: index == 0,
-                          isExpanded: isExpanded,
-                          formatPeriod: _formatPeriod,
-                          onTap: () => setState(() {
-                            _expandedId = isExpanded ? null : report.id;
-                          }),
-                        );
-                      },
-                    ),
-            ),
-    );
-  }
-}
-
-const _green = Color(0xFF10B981);
-const _red = Color(0xFFEF4444);
-
-String _signedPct(double pct) => '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%';
-
-class _ReportCard extends StatelessWidget {
-  final ReportItem report;
-  final bool isLatest;
-  final bool isExpanded;
-  final String Function(String, String) formatPeriod;
-  final VoidCallback onTap;
-
-  const _ReportCard({
-    required this.report,
-    required this.isLatest,
-    required this.isExpanded,
-    required this.formatPeriod,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final content = report.content;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: const [BoxShadow(color: Color(0x0A0F172A), blurRadius: 12, offset: Offset(0, 4))],
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          hoverColor: const Color(0x050F172A),
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 14, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'WEEKLY REPORT',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF94A3B8),
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                    if (isLatest) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          'Latest',
-                          style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
-                    AnimatedRotation(
-                      turns: isExpanded ? 0.5 : 0,
-                      duration: const Duration(milliseconds: 200),
-                      child: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF94A3B8), size: 22),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  formatPeriod(report.periodStart, report.periodEnd),
-                  style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 14),
-                if (content == null)
-                  Text(
-                    'This report could not be read.',
-                    style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF94A3B8)),
-                  )
-                else ...[
-                  _Headline(content: content),
-                  if (content.portfolioPerformance.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    _Movers(assets: content.portfolioPerformance),
-                  ],
-                ],
-                if (isExpanded && content != null) ...[
-                  const SizedBox(height: 18),
-                  Container(height: 1, color: const Color(0xFFF1F5F9)),
-                  const SizedBox(height: 16),
-                  if (content.portfolioPerformance.isNotEmpty) ...[
-                    _AssetPerformanceSection(assets: content.portfolioPerformance),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${formatAmount(content.totalValueNow)} now, '
-                      'vs ${formatAmount(content.totalValue7dAgo)} a week earlier',
-                      style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF94A3B8)),
-                    ),
-                  ],
-                  if (content.topArticles.isNotEmpty) ...[
-                    const SizedBox(height: 20),
-                    _TopArticlesSection(articles: content.topArticles),
-                    const SizedBox(height: 10),
-                    const AdviceNotice(),
-                  ],
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The week's portfolio change, with how much the report covers next to it.
-class _Headline extends StatelessWidget {
-  final ReportContent content;
-
-  const _Headline({required this.content});
-
-  @override
-  Widget build(BuildContext context) {
-    final hasPortfolio = content.portfolioPerformance.isNotEmpty;
-    final pct = content.totalChangePct;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                hasPortfolio ? _signedPct(pct) : '—',
-                style: GoogleFonts.inter(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                  color: !hasPortfolio ? const Color(0xFFCBD5E1) : pct >= 0 ? _green : _red,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                hasPortfolio ? 'Portfolio this week' : 'No portfolio to compare',
-                style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B)),
-              ),
-            ],
-          ),
-        ),
-        _Stat(value: content.portfolioPerformance.length, label: 'assets'),
-        const SizedBox(width: 18),
-        _Stat(value: content.topArticles.length, label: 'top stories'),
-        const SizedBox(width: 4),
-      ],
-    );
-  }
-}
-
-class _Stat extends StatelessWidget {
-  final int value;
-  final String label;
-
-  const _Stat({required this.value, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(
-          '$value',
-          style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w700, color: const Color(0xFF0F172A), height: 1),
-        ),
-        const SizedBox(height: 6),
-        Text(label, style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B))),
-      ],
-    );
-  }
-}
-
-/// The week's best and worst asset.
-class _Movers extends StatelessWidget {
-  final List<AssetPerformance> assets;
-
-  const _Movers({required this.assets});
-
-  @override
-  Widget build(BuildContext context) {
-    final sorted = [...assets]..sort((a, b) => b.changePct.compareTo(a.changePct));
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        _MoverChip(label: 'Best', asset: sorted.first),
-        if (sorted.length > 1) _MoverChip(label: 'Worst', asset: sorted.last),
-      ],
-    );
-  }
-}
-
-class _MoverChip extends StatelessWidget {
-  final String label;
-  final AssetPerformance asset;
-
-  const _MoverChip({required this.label, required this.asset});
-
-  @override
-  Widget build(BuildContext context) {
-    final up = asset.changePct >= 0;
-    final color = up ? _green : _red;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withAlpha(18),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      appBar: AppBar(title: Text('Reports', style: context.text.headlineMedium)),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('$label ', style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B))),
-          Text(
-            asset.symbol,
-            style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF0F172A)),
-          ),
-          const SizedBox(width: 4),
-          Icon(up ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 13, color: color),
-          Text(
-            '${asset.changePct.abs().toStringAsFixed(2)}%',
-            style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: color),
+          if (reports.length > 1)
+            SingleChildScrollView(
+              controller: _weeks,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+              child: Row(
+                spacing: 8,
+                children: [
+                  for (final report in reports)
+                    ChoiceChip(
+                      label: Text(formatPeriod(report.periodStart, report.periodEnd)),
+                      showCheckmark: false,
+                      selected: report.id == selected?.id,
+                      onSelected: (_) => setState(() => _selectedId = report.id),
+                    ),
+                  if (state.isLoadingMore)
+                    const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                ],
+              ),
+            ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView(
+                controller: widget.scroll,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  if (selected != null)
+                    _Report(key: ValueKey(selected.id), report: selected, isLatest: selected.id == reports.first.id)
+                  else if (state.isLoading)
+                    const LoadingRows()
+                  else if (state.error != null)
+                    StateMessage.error(title: 'Your reports did not load', detail: state.error!, onRetry: _refresh)
+                  else
+                    const StateMessage(
+                      icon: Icons.bar_chart_rounded,
+                      title: 'Your first report comes on Sunday',
+                      detail: 'Every week you get how your portfolio moved, which assets moved it and the '
+                          'stories that mattered for them.',
+                    ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -384,95 +109,118 @@ class _MoverChip extends StatelessWidget {
   }
 }
 
-class _AssetPerformanceSection extends StatelessWidget {
-  final List<AssetPerformance> assets;
+class _Report extends StatelessWidget {
+  final ReportItem report;
+  final bool isLatest;
 
-  const _AssetPerformanceSection({required this.assets});
+  const _Report({super.key, required this.report, required this.isLatest});
 
   @override
   Widget build(BuildContext context) {
+    final content = report.content;
+    if (content == null) {
+      return const StateMessage(title: 'This report could not be read', detail: 'The other weeks are not affected.');
+    }
+    final assets = [...content.portfolioPerformance]..sort((a, b) => b.changePct.compareTo(a.changePct));
+    final largest = assets.fold(0.0, (most, a) => max(most, a.changePct.abs()));
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'ASSET PERFORMANCE',
-          style: GoogleFonts.inter(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: const Color(0xFF94A3B8),
-            letterSpacing: 0.8,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(pageMargin, 20, pageMargin, 0),
+          child: _Headline(
+            period: '${formatPeriod(report.periodStart, report.periodEnd)}${isLatest ? ', latest week' : ''}',
+            content: content,
+            assets: assets,
           ),
         ),
-        const SizedBox(height: 10),
-        ...assets.map((a) {
-          final isPositive = a.changePct >= 0;
-          final color = isPositive ? const Color(0xFF10B981) : const Color(0xFFEF4444);
-          final sign = isPositive ? '+' : '';
-          return Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+        if (assets.isNotEmpty) ...[
+          const SectionHeader('How your assets moved'),
+          ...ruled([for (final a in assets) _AssetWeek(asset: a, largest: largest)]),
+        ],
+        const SectionHeader('Top stories'),
+        if (content.topArticles.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+            child: Text(
+              'No stories reached your feed this week.',
+              style: context.text.bodyMedium?.copyWith(color: context.colors.muted),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        a.symbol,
-                        style: GoogleFonts.inter(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '$sign${a.changePct.toStringAsFixed(2)}%',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: color,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      formatAmount(a.valueNow),
-                      style: GoogleFonts.inter(
-                        fontSize: 12,
-                        color: const Color(0xFF64748B),
-                      ),
-                    ),
-                  ],
-                ),
-                if (a.news != null) _AssetNewsLines(news: a.news!),
-              ],
-            ),
-          );
-        }),
+          )
+        else ...[
+          ...ruled([for (final a in content.topArticles) _Story(a)]),
+          const Padding(padding: EdgeInsets.fromLTRB(pageMargin, 14, pageMargin, 0), child: AdviceNotice()),
+        ],
       ],
     );
   }
 }
 
-/// The week's stories about one asset next to its price move: how many, which
-/// way they pointed for it, and the strongest one, which opens.
-class _AssetNewsLines extends ConsumerWidget {
-  final AssetNews news;
+/// The week in one number and one sentence.
+class _Headline extends StatelessWidget {
+  final String period;
+  final ReportContent content;
 
-  const _AssetNewsLines({required this.news});
+  /// Sorted from the largest gain to the largest loss.
+  final List<AssetPerformance> assets;
 
-  String _summary() {
+  const _Headline({required this.period, required this.content, required this.assets});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final pct = content.totalChangePct;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(period, style: context.text.bodySmall),
+        const SizedBox(height: 4),
+        if (assets.isEmpty)
+          Text('No portfolio to compare this week', style: context.text.titleLarge)
+        else ...[
+          Row(
+            children: [
+              DirectionMark((pct * 100).round().sign, size: 20),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  formatPct(pct),
+                  style: context.text.displaySmall?.copyWith(color: c.direction((pct * 100).round())),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Your portfolio went from ${formatAmount(content.totalValue7dAgo)} to '
+            '${formatAmount(content.totalValueNow)}.${_movers()}',
+            style: context.text.bodyLarge,
+          ),
+        ],
+      ],
+    );
+  }
+
+  String _movers() {
+    if (assets.length < 2) return '';
+    final best = assets.first;
+    final worst = assets.last;
+    final up = best.changePct > 0 ? 'rose the most' : 'held up best';
+    final down = worst.changePct < 0 ? 'fell the most' : 'rose the least';
+    return ' ${best.symbol} $up and ${worst.symbol} $down.';
+  }
+}
+
+/// One asset's week: a bar to the right of the middle line for a gain, to the left
+/// for a loss, and under it the stories about the asset and the strongest of them.
+class _AssetWeek extends ConsumerWidget {
+  final AssetPerformance asset;
+  final double largest;
+
+  const _AssetWeek({required this.asset, required this.largest});
+
+  static String _stories(AssetNews news) {
     if (news.stories == 0) return 'No stories about it in your feed this week';
     final parts = [
       if (news.negative > 0) '${news.negative} negative',
@@ -484,145 +232,156 @@ class _AssetNewsLines extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final top = news.top;
-    final (icon, color) = switch (top?.impact) {
-      'positive' => (Icons.arrow_upward_rounded, const Color(0xFF10B981)),
-      'negative' => (Icons.arrow_downward_rounded, const Color(0xFFEF4444)),
-      _ => (Icons.remove_rounded, const Color(0xFF94A3B8)),
-    };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 8),
-        Text(_summary(), style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B))),
-        if (top != null)
-          InkWell(
-            onTap: () => openFeedArticle(context, ref, top.id),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                children: [
-                  Icon(icon, size: 14, color: color),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      top.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFF0F172A)),
+    final c = context.colors;
+    final news = asset.news;
+    final top = news?.top;
+    final color = c.direction((asset.changePct * 100).round());
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FittedBox(fit: BoxFit.scaleDown, child: Text(asset.symbol, style: context.text.titleSmall)),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(formatAmount(asset.valueNow), style: context.text.labelSmall),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 4,
+                  child: CustomPaint(
+                    size: const Size.fromHeight(18),
+                    painter: _ChangeBarPainter(largest == 0 ? 0 : asset.changePct / largest, color, c.outline),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 3,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: ChangeText(asset.changePct, style: context.text.titleSmall),
                     ),
                   ),
-                  const Icon(Icons.chevron_right_rounded, size: 16, color: Color(0xFF94A3B8)),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-      ],
+          if (news != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(pageMargin, 6, pageMargin, 0),
+              child: Text(_stories(news), style: context.text.bodySmall),
+            ),
+          if (top != null)
+            InkWell(
+              onTap: () => openFeedArticle(context, ref, top.id),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(pageMargin, 8, 12, 8),
+                child: Row(
+                  children: [
+                    DirectionMark.of(top.impact),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        top.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.labelMedium,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(Icons.chevron_right_rounded, size: 22, color: c.muted),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
 
-class _TopArticlesSection extends ConsumerWidget {
-  final List<ArticleSummary> articles;
+class _ChangeBarPainter extends CustomPainter {
+  /// From -1, the longest bar to the left, to 1, the longest to the right.
+  final double share;
+  final Color color;
+  final Color axis;
 
-  const _TopArticlesSection({required this.articles});
+  _ChangeBarPainter(this.share, this.color, this.axis);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final middle = size.width / 2;
+    final length = (middle - 1) * share;
+    canvas.drawRect(
+      Rect.fromLTRB(min(middle, middle + length), 3, max(middle, middle + length), size.height - 3),
+      Paint()..color = color,
+    );
+    canvas.drawRect(Rect.fromLTWH(middle - 0.5, 0, 1, size.height), Paint()..color = axis);
+  }
+
+  @override
+  bool shouldRepaint(_ChangeBarPainter old) => old.share != share || old.color != color || old.axis != axis;
+}
+
+class _Story extends ConsumerWidget {
+  final ArticleSummary article;
+
+  const _Story(this.article);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'TOP ARTICLES',
-          style: GoogleFonts.inter(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: const Color(0xFF94A3B8),
-            letterSpacing: 0.8,
-          ),
+    final id = article.id;
+    final severity = article.severity;
+    return InkWell(
+      onTap: id == null ? null : () => openFeedArticle(context, ref, id),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (article.source != null) ...[
+              Text(cleanSource(article.source!), style: context.text.labelSmall),
+              const SizedBox(height: 4),
+            ],
+            if (article.title != null)
+              Text(article.title!, maxLines: 3, overflow: TextOverflow.ellipsis, style: context.text.titleMedium),
+            if (article.summary != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                article.summary!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.bodyMedium?.copyWith(color: context.colors.muted),
+              ),
+            ],
+            if (severity != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  ExcludeSemantics(child: ImpactBars(severity)),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text('${severityLabel(severity)} impact', style: context.text.labelMedium)),
+                ],
+              ),
+            ],
+          ],
         ),
-        const SizedBox(height: 10),
-        ...articles.map((a) {
-          final color = severityColor(a.severity);
-          final id = a.id;
-          final item = Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (a.severity != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: color.withAlpha(15),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: color.withAlpha(80)),
-                        ),
-                        child: Text(
-                          severityLabel(a.severity!),
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    if (a.source != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        a.source!,
-                        style: GoogleFonts.inter(
-                          fontSize: 11,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                if (a.title != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    a.title!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF0F172A),
-                      height: 1.35,
-                    ),
-                  ),
-                ],
-                if (a.summary != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    a.summary!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      color: const Color(0xFF64748B),
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-          return id == null
-              ? item
-              : GestureDetector(onTap: () => openFeedArticle(context, ref, id), child: item);
-        }),
-      ],
+      ),
     );
   }
 }

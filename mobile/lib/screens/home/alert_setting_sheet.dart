@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/money.dart';
+import '../../core/theme.dart';
 import '../../data/models/alert_models.dart';
 import '../../providers/alert_settings_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/layout.dart';
 
-/// Volatility alert choice for one portfolio or watchlist asset. Pops `true`
-/// when the choice was saved.
+/// Volatility alert choice for one portfolio or watchlist asset.
 class AlertSettingSheet extends ConsumerStatefulWidget {
   final String symbol;
   const AlertSettingSheet({super.key, required this.symbol});
@@ -28,6 +29,7 @@ class _AlertSettingSheetState extends ConsumerState<AlertSettingSheet> {
   final _formKey = GlobalKey<FormState>();
   final _pctCtrl = TextEditingController();
   late String _mode;
+  String? _error;
 
   @override
   void initState() {
@@ -45,19 +47,19 @@ class _AlertSettingSheetState extends ConsumerState<AlertSettingSheet> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    setState(() => _error = null);
     final token = ref.read(authProvider).token ?? '';
     final saved = await ref.read(alertSettingsProvider.notifier).save(
           token,
           widget.symbol,
           mode: _mode,
-          thresholdPct: _mode == 'percent' ? double.parse(_pctCtrl.text.trim()) : null,
+          thresholdPct: _mode == 'percent' ? parseDecimal(_pctCtrl.text) : null,
         );
     if (!mounted) return;
     if (saved) {
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop();
     } else {
-      final error = ref.read(alertSettingsProvider).error ?? 'Failed to save';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      setState(() => _error = ref.read(alertSettingsProvider).error ?? 'It could not be saved. Please try again.');
     }
   }
 
@@ -76,78 +78,47 @@ class _AlertSettingSheetState extends ConsumerState<AlertSettingSheet> {
     final isSaving = ref.watch(alertSettingsProvider).isSaving;
     final usual = ref.watch(usualMoveProvider(widget.symbol)).valueOrNull;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Price alert · ${widget.symbol}',
-              style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 16),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'auto', label: Text('Automatic')),
-                ButtonSegment(value: 'percent', label: Text('Custom %')),
-                ButtonSegment(value: 'off', label: Text('Off')),
-              ],
-              selected: {_mode},
-              showSelectedIcon: false,
-              onSelectionChanged: (selection) => setState(() => _mode = selection.first),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              _description(usual),
-              style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B)),
-            ),
-            if (_mode == 'percent') ...[
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _pctCtrl,
-                decoration: const InputDecoration(labelText: 'Move (%)', suffixText: '%'),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                validator: (v) {
-                  final n = double.tryParse((v ?? '').trim());
-                  if (n == null) return 'Enter a percentage';
-                  if (n < 1 || n > 50) return 'Between 1 and 50';
-                  return null;
-                },
-              ),
+    return Form(
+      autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+      key: _formKey,
+      child: SheetBody(
+        title: 'Price alert for ${widget.symbol}',
+        children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'auto', label: Text('Automatic')),
+              ButtonSegment(value: 'percent', label: Text('Custom %')),
+              ButtonSegment(value: 'off', label: Text('Off')),
             ],
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: isSaving ? null : _save,
-              child: isSaving
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Save'),
+            selected: {_mode},
+            showSelectedIcon: false,
+            onSelectionChanged: (selection) => setState(() => _mode = selection.first),
+          ),
+          const SizedBox(height: 14),
+          Text(_description(usual), style: context.text.bodyMedium),
+          if (_mode == 'percent') ...[
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _pctCtrl,
+              decoration: const InputDecoration(labelText: 'Move', suffixText: '%', helperText: 'From 1 to 50'),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onFieldSubmitted: (_) => _save(),
+              validator: (v) {
+                final n = parseDecimal(v ?? '');
+                if (n == null) return 'Enter a percentage';
+                if (n < 1 || n > 50) return 'Between 1 and 50';
+                return null;
+              },
             ),
           ],
-        ),
+          if (_error != null) ...[const SizedBox(height: 14), FormError(_error!)],
+          const SizedBox(height: 24),
+          SubmitButton(label: 'Save', busy: isSaving, onPressed: _save),
+        ],
       ),
     );
   }
 }
 
-Future<bool?> showAlertSettingSheet(BuildContext context, String symbol) {
-  return showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (_) => AlertSettingSheet(symbol: symbol),
-  );
-}
+Future<void> showAlertSettingSheet(BuildContext context, String symbol) =>
+    showAppSheet<void>(context, AlertSettingSheet(symbol: symbol));

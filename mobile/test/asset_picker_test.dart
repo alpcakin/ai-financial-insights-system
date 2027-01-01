@@ -1,7 +1,7 @@
 import 'package:financial_insights/data/models/asset_catalog.dart';
 import 'package:financial_insights/data/repositories/asset_repository.dart';
 import 'package:financial_insights/providers/asset_provider.dart';
-import 'package:financial_insights/screens/home/asset_browser_modal.dart';
+import 'package:financial_insights/screens/home/asset_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -47,7 +47,7 @@ Future<AssetInfo? Function()> _open(WidgetTester tester, _FakeAssets repo) async
       home: Builder(
         builder: (context) => TextButton(
           onPressed: () async {
-            picked = await showDialog<AssetInfo>(context: context, builder: (_) => const AssetBrowserModal());
+            picked = await showDialog<AssetInfo>(context: context, builder: (_) => const AssetPicker(title: 'Pick'));
           },
           child: const Text('open'),
         ),
@@ -104,7 +104,7 @@ void main() {
       await tester.tap(find.text('THYAO.IS'));
       await tester.pumpAndSettle();
       expect(repo.added, ['THYAO.IS']);
-      expect(find.byType(AssetBrowserModal), findsNothing);
+      expect(find.byType(AssetPicker), findsNothing);
       expect(picked()!.symbol, 'THYAO.IS');
       expect(picked()!.category, isNull);
     });
@@ -121,7 +121,7 @@ void main() {
 
       await tester.tap(find.text('ARB-USD'));
       await tester.pumpAndSettle();
-      expect(find.byType(AssetBrowserModal), findsOneWidget);
+      expect(find.byType(AssetPicker), findsOneWidget);
 
       await tester.tap(find.text('APC.DE'));
       await tester.pumpAndSettle();
@@ -139,7 +139,7 @@ void main() {
       await tester.tap(find.text('NOPRICE'));
       await tester.pumpAndSettle();
       expect(find.text('Yahoo has no price for NOPRICE'), findsOneWidget);
-      expect(find.byType(AssetBrowserModal), findsOneWidget);
+      expect(find.byType(AssetPicker), findsOneWidget);
     });
 
     testWidgets('a new query clears the Yahoo results', (tester) async {

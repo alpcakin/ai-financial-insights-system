@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 const _tech = TopicCategory(id: 'c1', name: 'Technology', level: 1, followed: false);
 const _software = TopicCategory(id: 'c2', name: 'Software', level: 2, parentId: 'c1', followed: true);
@@ -55,20 +54,16 @@ Future<_FakeTopics> _pump(WidgetTester tester) async {
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-    FlutterSecureStorage.setMockInitialValues({});
-  });
+  setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
   testWidgets('shows everything followed at the top with the sectors closed', (tester) async {
     await _pump(tester);
-    expect(find.text('FOLLOWING'), findsOneWidget);
     expect(find.text('Gold'), findsOneWidget);
     expect(find.text('Software'), findsOneWidget);
-    expect(find.text('Technology  1 category'), findsOneWidget);
+    expect(find.text('Technology'), findsOneWidget);
+    expect(find.text('Following 1 of 1'), findsOneWidget);
     expect(find.text('All of Technology'), findsNothing);
-    expect(find.text('1 following'), findsOneWidget);
-    expect(find.text('2 following'), findsOneWidget);
+    expect(find.text('You follow 2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -85,12 +80,12 @@ void main() {
 
   testWidgets('unfollows from the following list', (tester) async {
     final repo = await _pump(tester);
-    await tester.tap(find.byKey(const Key('unfollow-c2')));
+    await tester.tap(find.byTooltip('Unfollow Software'));
     await tester.pump();
     await tester.pump();
     expect(repo.unfollowed, ['c2']);
     expect(find.text('Software'), findsNothing);
-    expect(find.text('1 following'), findsOneWidget);
+    expect(find.text('You follow 1'), findsOneWidget);
   });
 
   testWidgets('adds a typed topic and shows it as followed', (tester) async {
@@ -100,8 +95,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(repo.added, ['New York elections']);
-    expect(find.text('New York elections'), findsOneWidget);
-    expect(find.text('3 following'), findsOneWidget);
+    expect(find.widgetWithText(InputChip, 'New York elections'), findsOneWidget);
+    expect(find.text('You follow 3'), findsOneWidget);
   });
 
   testWidgets('shows why the server refused a topic', (tester) async {

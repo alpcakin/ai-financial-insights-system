@@ -13,15 +13,15 @@ import 'package:financial_insights/providers/asset_provider.dart';
 import 'package:financial_insights/providers/news_provider.dart';
 import 'package:financial_insights/providers/portfolio_provider.dart';
 import 'package:financial_insights/providers/watchlist_provider.dart';
-import 'package:financial_insights/screens/home/asset_browser_modal.dart';
+import 'package:financial_insights/screens/alerts/alert_row.dart';
+import 'package:financial_insights/screens/home/asset_picker.dart';
 import 'package:financial_insights/screens/home/home_screen.dart';
 import 'package:financial_insights/screens/news/asset_news_screen.dart';
-import 'package:financial_insights/widgets/sparkline.dart';
+import 'package:financial_insights/widgets/value_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 PortfolioAsset _holding(String id, String symbol, String type, double quantity, double price, double value) =>
     PortfolioAsset(
@@ -73,20 +73,27 @@ class _Watchlist extends WatchlistNotifier {
 class _Alerts extends AlertNotifier {
   _Alerts() : super(AlertRepository()) {
     state = AlertState(alerts: [
-      for (final (i, symbol) in ['NVDA', 'DAL', 'XOM'].indexed)
+      for (final (i, (symbol, severity)) in [('NVDA', 3), ('NVDA', 4), ('DAL', 3), ('XOM', 3)].indexed)
         AlertItem(
           id: 'a$i',
           userId: 'u1',
           articleId: 's$i',
           assetSymbol: symbol,
           alertType: 'impact',
-          severity: 3,
+          severity: severity,
           message: '$symbol: a reason long enough to need more than one line on a narrow phone screen',
           notificationSent: false,
           createdAt: DateTime.now().toUtc().toIso8601String(),
         ),
     ]);
   }
+
+  @override
+  Future<void> load(String token) async {}
+}
+
+class _NoAlerts extends AlertNotifier {
+  _NoAlerts() : super(AlertRepository());
 
   @override
   Future<void> load(String token) async {}
@@ -143,13 +150,22 @@ class _NoWatched extends WatchlistNotifier {
   Future<void> load(String token) async {}
 }
 
-Future<void> _pump(WidgetTester tester, List<Override> overrides, {List<double> history = const [2000, 2050, 2085.5], VoidCallback? onOpenNews, Size size = const Size(390, 1400)}) async {
+class _FailedWatchlist extends WatchlistNotifier {
+  _FailedWatchlist() : super(WatchlistRepository()) {
+    state = const WatchlistState(error: 'Failed to load watchlist');
+  }
+
+  @override
+  Future<void> load(String token) async {}
+}
+
+Future<void> _pump(WidgetTester tester, List<Override> overrides, {List<double> history = const [2000, 2050, 2085.5], VoidCallback? onOpenNews, Size size = const Size(390, 2400)}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(ProviderScope(
     overrides: [
-      portfolioHistoryProvider.overrideWith((ref) async => history),
+      portfolioHistoryProvider.overrideWith((ref) async => [for (final (i, value) in history.indexed) PortfolioPoint(DateTime.utc(2026, 11, i + 1), value)]),
       alertSettingsProvider.overrideWith((ref) => _AlertSettings()),
       assetCatalogProvider.overrideWith((ref) async => const [
             AssetInfo(symbol: 'NVDA', name: 'NVIDIA Corporation', type: 'stock'),
@@ -163,12 +179,9 @@ Future<void> _pump(WidgetTester tester, List<Override> overrides, {List<double> 
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-    FlutterSecureStorage.setMockInitialValues({});
-  });
+  setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  testWidgets('Home leads with the portfolio value and today\'s important news', (tester) async {
+  testWidgets('Home leads with the portfolio value and leaves the stories to News', (tester) async {
     await _pump(tester, [
       portfolioProvider.overrideWith((ref) => _Portfolio()),
       watchlistProvider.overrideWith((ref) => _Watchlist()),
@@ -176,16 +189,10 @@ void main() {
     ]);
 
     expect(find.text('\$2,085.50'), findsOneWidget);
-    expect(find.text('Today'), findsOneWidget);
-    expect(find.text('+\$2.20'), findsOneWidget);
-    expect(find.text('▲ 0.11%'), findsOneWidget);
-    expect(find.text('All time'), findsOneWidget);
-    expect(find.text('+\$125.50'), findsOneWidget);
-    expect(find.text('▲ 6.40%'), findsOneWidget);
-    expect(find.text('3 stories may move your assets'), findsOneWidget);
-    expect(find.text('NVDA · DAL · XOM'), findsOneWidget);
-    expect(find.byType(Sparkline), findsOneWidget);
-    expect(find.text('30 days'), findsOneWidget);
+    expect(find.textContaining('+\$2.20 (+0.11%)  today', findRichText: true), findsOneWidget);
+    expect(find.textContaining('+\$125.50 (+6.40%)  since you bought', findRichText: true), findsOneWidget);
+    expect(find.byType(AlertRow), findsNothing);
+    expect(find.byType(ValueChart), findsOneWidget);
   });
 
   testWidgets('no line is drawn before there are two closes', (tester) async {
@@ -196,10 +203,10 @@ void main() {
     ], history: const [2085.5]);
 
     expect(find.text('\$2,085.50'), findsOneWidget);
-    expect(find.byType(Sparkline), findsNothing);
+    expect(find.byType(ValueChart), findsNothing);
   });
 
-  testWidgets('each asset row shows its name, two numbers and a bolt for news', (tester) async {
+  testWidgets('each asset row shows its name and two numbers', (tester) async {
     await _pump(tester, [
       portfolioProvider.overrideWith((ref) => _Portfolio()),
       watchlistProvider.overrideWith((ref) => _Watchlist()),
@@ -210,9 +217,45 @@ void main() {
     expect(find.text('Crypto'), findsOneWidget);
     expect(find.text('\$1,200.00'), findsOneWidget);
     expect(find.text('\$118.40'), findsOneWidget);
-    expect(find.text('▼ 0.80%'), findsOneWidget);
-    // NVDA, DAL and XOM have news today; the Today card has a bolt of its own.
-    expect(find.byIcon(Icons.bolt_rounded), findsNWidgets(4));
+    expect(find.text('−0.80%'), findsOneWidget);
+  });
+
+  testWidgets('held and watched assets with important news are listed above the holdings', (tester) async {
+    await _pump(tester, [
+      portfolioProvider.overrideWith((ref) => _Portfolio()),
+      watchlistProvider.overrideWith((ref) => _Watchlist()),
+      alertProvider.overrideWith((ref) => _Alerts()),
+    ]);
+
+    // NVDA also has a weaker story, which comes second to the very high one.
+    expect(find.text('Very high'), findsOneWidget);
+    expect(find.text('High'), findsNWidgets(2));
+    expect(
+      tester.getTopLeft(find.text('Impacted assets today')).dy,
+      lessThan(tester.getTopLeft(find.text('Holdings')).dy),
+    );
+  });
+
+  testWidgets('an asset the user removed is not listed for its earlier news', (tester) async {
+    await _pump(tester, [
+      portfolioProvider.overrideWith((ref) => _NoHoldings()),
+      watchlistProvider.overrideWith((ref) => _Watchlist()),
+      alertProvider.overrideWith((ref) => _Alerts()),
+    ]);
+
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('Very high'), findsNothing);
+  });
+
+  testWidgets('without important news the list is left out', (tester) async {
+    await _pump(tester, [
+      portfolioProvider.overrideWith((ref) => _Losing()),
+      watchlistProvider.overrideWith((ref) => _NoWatched()),
+      alertProvider.overrideWith((ref) => _NoAlerts()),
+    ]);
+
+    expect(find.text('Impacted assets today'), findsNothing);
+    expect(find.text('Holdings'), findsOneWidget);
   });
 
   testWidgets('a new user is asked to add an asset', (tester) async {
@@ -222,22 +265,32 @@ void main() {
       alertProvider.overrideWith((ref) => _Alerts()),
     ]);
 
-    expect(find.text('Start with an asset'), findsOneWidget);
-    expect(find.text('Add an asset'), findsOneWidget);
+    expect(find.text('Start with one asset'), findsOneWidget);
+    expect(find.text('Add something you own'), findsOneWidget);
     expect(find.text('Holdings'), findsNothing);
   });
 
-  testWidgets('losses are shown with a minus and a down arrow', (tester) async {
+  testWidgets('a watchlist that failed to load is not shown as an empty one', (tester) async {
+    await _pump(tester, [
+      portfolioProvider.overrideWith((ref) => _Portfolio()),
+      watchlistProvider.overrideWith((ref) => _FailedWatchlist()),
+      alertProvider.overrideWith((ref) => _Alerts()),
+    ]);
+
+    expect(find.text('Your watchlist did not load.'), findsOneWidget);
+    expect(find.text('Add an asset you do not own to follow its price and news.'), findsNothing);
+    expect(find.text('\$1,200.00'), findsOneWidget);
+  });
+
+  testWidgets('losses are shown with a minus', (tester) async {
     await _pump(tester, [
       portfolioProvider.overrideWith((ref) => _Losing()),
       watchlistProvider.overrideWith((ref) => _NoWatched()),
       alertProvider.overrideWith((ref) => _Alerts()),
     ]);
 
-    expect(find.text('-\$18.50'), findsOneWidget);
-    expect(find.text('▼ 2.01%'), findsOneWidget);
-    expect(find.text('-\$100.00'), findsOneWidget);
-    expect(find.text('▼ 10.00%'), findsOneWidget);
+    expect(find.textContaining('−\$18.50 (−2.01%)', findRichText: true), findsOneWidget);
+    expect(find.textContaining('−\$100.00 (−10.00%)', findRichText: true), findsOneWidget);
   });
 
   testWidgets('a followed category opens News filtered by it', (tester) async {
@@ -278,10 +331,10 @@ void main() {
       alertProvider.overrideWith((ref) => _Alerts()),
     ]);
 
-    await tester.tap(find.text('Search news about an asset'));
+    await tester.tap(find.text('Search news about any asset'));
     await tester.pumpAndSettle();
-    expect(find.byType(AssetBrowserModal), findsOneWidget);
-    await tester.tap(find.text('XOM'));
+    expect(find.byType(AssetPicker), findsOneWidget);
+    await tester.tap(find.text('XOM').last);
     await tester.pumpAndSettle();
     expect(find.byType(AssetNewsScreen), findsOneWidget);
   });
@@ -292,13 +345,13 @@ void main() {
       watchlistProvider.overrideWith((ref) => _Watchlist()),
       alertProvider.overrideWith((ref) => _Alerts()),
       newsProvider.overrideWith((ref) => _News(const [
-            FeedCategory(name: 'Quantum computing', followed: true),
+            FeedCategory(name: 'Space', followed: true),
             FeedCategory(name: 'Banking', followed: true),
           ])),
     ]);
 
     expect(
-      tester.getTopLeft(find.text('Quantum computing')).dx,
+      tester.getTopLeft(find.text('Space')).dx,
       lessThan(tester.getTopLeft(find.text('Banking')).dx),
     );
   });
@@ -313,9 +366,8 @@ void main() {
             FeedCategory(name: 'Pharmaceuticals', followed: true),
             FeedCategory(name: 'Renewable Energy', followed: true),
           ])),
-    ], size: const Size(320, 1400));
+    ], size: const Size(320, 2600));
 
-    expect(tester.getSize(find.text('All time')).height, tester.getSize(find.text('Today')).height);
     expect(tester.takeException(), isNull);
   });
 }

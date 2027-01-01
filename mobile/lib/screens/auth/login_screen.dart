@@ -1,14 +1,12 @@
-// Login screen — the first screen users see when not authenticated.
-//
-// Uses a Form with client-side validation for immediate feedback.
-// On submit, calls authProvider.login() which hits POST /auth/login.
-// If the login succeeds, _AuthGate in main.dart automatically
-// navigates to HomeScreen because authProvider.isAuthenticated changes.
-// If it fails, the error message from the backend is displayed inline.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/brand.dart';
+import '../../widgets/credentials.dart';
+import '../../widgets/layout.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
@@ -21,161 +19,97 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
-  bool _obscurePassword = true;
+  final _email = TextEditingController();
+  final _password = TextEditingController();
 
   @override
   void dispose() {
-    _emailController.dispose();
-    _passwordController.dispose();
+    _email.dispose();
+    _password.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-    await ref.read(authProvider.notifier).login(
-          _emailController.text.trim(),
-          _passwordController.text,
-        );
+    if (ref.read(authProvider).isLoading || !_formKey.currentState!.validate()) return;
+    final signedIn = await ref.read(authProvider.notifier).login(_email.text.trim(), _password.text);
+    if (signedIn) TextInput.finishAutofillContext();
+  }
+
+  /// An error belongs to the form it came from, so it does not follow to another screen or back.
+  Future<void> _open(Widget screen) async {
+    final auth = ref.read(authProvider.notifier)..clearError();
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    if (mounted) auth.clearError();
   }
 
   @override
   Widget build(BuildContext context) {
-    final authState = ref.watch(authProvider);
-    final theme = Theme.of(context);
+    final auth = ref.watch(authProvider);
+    final muted = context.text.bodyMedium?.copyWith(color: context.colors.muted);
 
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 32),
-                Text(
-                  'Financial Insights',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Sign in to your account',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: Colors.grey[600],
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 48),
-                TextFormField(
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Email',
-                    prefixIcon: Icon(Icons.email_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) return 'Email is required';
-                    if (!v.contains('@')) return 'Enter a valid email address';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _passwordController,
-                  obscureText: _obscurePassword,
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _submit(),
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 32),
+              child: Form(
+                autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+                key: _formKey,
+                child: AutofillGroup(
+                  // Only an accepted password is offered for saving, in _submit.
+                  onDisposeAction: AutofillContextAction.cancel,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Align(alignment: Alignment.centerLeft, child: BrandMark(size: 52)),
+                      const SizedBox(height: 20),
+                      Text('Financial Insights', style: context.text.headlineMedium),
+                      const SizedBox(height: 6),
+                      Text('The news that matters for what you own, read and ranked by AI models.', style: muted),
+                      const SizedBox(height: 32),
+                      EmailField(controller: _email),
+                      const SizedBox(height: 14),
+                      PasswordField(
+                        controller: _password,
+                        label: 'Password',
+                        action: TextInputAction.done,
+                        validator: (v) => v == null || v.isEmpty ? 'Enter your password' : null,
+                        onSubmitted: _submit,
                       ),
-                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                    ),
-                  ),
-                  validator: (v) {
-                    if (v == null || v.isEmpty) return 'Password is required';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 8),
-                if (authState.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      authState.error!.contains('verify your email')
-                          ? 'Please verify your email first. Check your inbox for the verification link.'
-                          : authState.error!,
-                      style: TextStyle(color: theme.colorScheme.error, fontSize: 13),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () {
-                      ref.read(authProvider.notifier).clearError();
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const ForgotPasswordScreen()),
-                      );
-                    },
-                    child: Text(
-                      'Forgot password?',
-                      style: TextStyle(
-                          color: theme.colorScheme.primary, fontSize: 13),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: authState.isLoading ? null : _submit,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
-                  child: authState.isLoading
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Text('Sign In'),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      "Don't have an account? ",
-                      style: TextStyle(color: Colors.grey[600]),
-                    ),
-                    GestureDetector(
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const RegisterScreen()),
-                      ),
-                      child: Text(
-                        'Create one',
-                        style: TextStyle(
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w600,
+                      if (auth.error != null) ...[
+                        const SizedBox(height: 14),
+                        FormError(
+                          auth.error!.contains('verify your email')
+                              ? 'Please verify your email first. The link is in your inbox.'
+                              : auth.error!,
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      SubmitButton(label: 'Sign in', busy: auth.isLoading, onPressed: _submit),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () => _open(ForgotPasswordScreen(email: _email.text.trim())),
+                          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                          child: const Text('Forgot your password?'),
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      const Divider(),
+                      const SizedBox(height: 20),
+                      Text('New here?', style: muted),
+                      const SizedBox(height: 10),
+                      OutlinedButton(
+                        onPressed: () => _open(const RegisterScreen()),
+                        child: const Text('Create an account'),
+                      ),
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
         ),

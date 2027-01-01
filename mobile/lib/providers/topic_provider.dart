@@ -61,8 +61,10 @@ class TopicNotifier extends StateNotifier<TopicState> {
         ownTopics: cats.where((c) => c.isOwnTopic).toList(),
         isLoading: false,
       );
-    } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+    } on TopicException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
+    } catch (_) {
+      state = state.copyWith(isLoading: false, error: 'Network error. Please try again.');
     }
   }
 

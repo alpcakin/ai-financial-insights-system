@@ -49,6 +49,33 @@ class PortfolioState {
         isLoading: isLoading ?? this.isLoading,
         error: error,
       );
+
+  /// How many holdings are left out of the totals because they have no price.
+  int get unpriced => assets.where((a) => a.currentValue == null).length;
+
+  /// The holdings after a change, with the totals worked out as the server does:
+  /// a holding without a price counts in neither the value nor the cost.
+  PortfolioState withAssets(List<PortfolioAsset> assets) {
+    var value = 0.0, cost = 0.0, change = 0.0, previous = 0.0;
+    for (final a in assets) {
+      if (a.currentValue != null) {
+        value += a.currentValue!;
+        cost += a.purchasePrice * a.quantity;
+      }
+      if (a.dailyChange != null && a.currentPrice != null) {
+        change += a.dailyChange! * a.quantity;
+        previous += (a.currentPrice! - a.dailyChange!) * a.quantity;
+      }
+    }
+    return PortfolioState(
+      assets: assets,
+      totalValue: value,
+      totalPnl: value - cost,
+      totalPnlPct: cost > 0 ? (value - cost) / cost * 100 : 0,
+      totalDailyChange: change,
+      totalDailyChangePct: previous > 0 ? change / previous * 100 : 0,
+    );
+  }
 }
 
 class PortfolioNotifier extends StateNotifier<PortfolioState> {
@@ -81,6 +108,8 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
     required String symbol,
     required double quantity,
     required double purchasePrice,
+    String currency = 'USD',
+    DateTime? purchaseDate,
   }) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
@@ -89,12 +118,13 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
         symbol: symbol,
         quantity: quantity,
         purchasePrice: purchasePrice,
+        currency: currency,
+        purchaseDate: purchaseDate,
       );
       // A second purchase comes back as the same holding, now at the average cost.
       final held = state.assets.any((a) => a.id == asset.id);
-      state = state.copyWith(
-        assets: held ? [for (final a in state.assets) a.id == asset.id ? asset : a] : [...state.assets, asset],
-        isLoading: false,
+      state = state.withAssets(
+        held ? [for (final a in state.assets) a.id == asset.id ? asset : a] : [...state.assets, asset],
       );
     } on PortfolioException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
@@ -119,10 +149,7 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
         quantity: quantity,
         purchasePrice: purchasePrice,
       );
-      state = state.copyWith(
-        assets: state.assets.map((a) => a.id == id ? updated : a).toList(),
-        isLoading: false,
-      );
+      state = state.withAssets([for (final a in state.assets) a.id == id ? updated : a]);
     } on PortfolioException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
       rethrow;
@@ -136,10 +163,7 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
     state = state.copyWith(isLoading: true, error: null);
     try {
       await _repository.deleteAsset(token, id: id);
-      state = state.copyWith(
-        assets: state.assets.where((a) => a.id != id).toList(),
-        isLoading: false,
-      );
+      state = state.withAssets(state.assets.where((a) => a.id != id).toList());
     } on PortfolioException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
       rethrow;
@@ -155,7 +179,7 @@ final portfolioProvider = StateNotifierProvider<PortfolioNotifier, PortfolioStat
 });
 
 /// The portfolio's value over the last 30 days, read again when holdings change.
-final portfolioHistoryProvider = FutureProvider.autoDispose<List<double>>((ref) {
+final portfolioHistoryProvider = FutureProvider.autoDispose<List<PortfolioPoint>>((ref) {
   ref.watch(portfolioProvider.select(
     (s) => [for (final a in s.assets) '${a.assetSymbol}:${a.quantity}'].join(','),
   ));

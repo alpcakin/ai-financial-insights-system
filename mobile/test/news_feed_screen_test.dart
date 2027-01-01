@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 FeedArticle _story(String id, String title, List<String> categories) => FeedArticle(
       id: id,
@@ -110,10 +109,7 @@ class _Watching extends WatchlistNotifier {
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-    FlutterSecureStorage.setMockInitialValues({});
-  });
+  setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
   testWidgets('choosing a category keeps the other categories to choose from', (tester) async {
     final news = await _pump(tester);
@@ -139,7 +135,7 @@ void main() {
     ));
     await tester.pump();
     await tester.pump();
-    expect(find.text('No articles yet'), findsOneWidget);
+    expect(find.text('Your feed is empty for now'), findsOneWidget);
     expect(find.widgetWithText(ActionChip, 'NVDA'), findsOneWidget);
   });
 
@@ -151,17 +147,17 @@ void main() {
 
     expect(news.requested.last, 'Quantum computing');
     expect(find.text('No news about Quantum computing yet'), findsOneWidget);
-    expect(find.text('No articles yet'), findsNothing);
+    expect(find.text('Your feed is empty for now'), findsNothing);
   });
 
   testWidgets('the badge counts the unread stories of the whole view, not the loaded page', (tester) async {
     await _pump(tester);
-    expect(find.text('42 new'), findsOneWidget);
+    expect(find.text('42 unread'), findsOneWidget);
 
     await tester.tap(find.text('Banking'));
     await tester.pump();
     await tester.pump();
-    expect(find.text('7 new'), findsOneWidget);
+    expect(find.text('7 unread'), findsOneWidget);
   });
 
   testWidgets('a feed that fails to load says so and can be tried again', (tester) async {
@@ -171,14 +167,14 @@ void main() {
     ));
     await tester.pump();
     await tester.pump();
-    expect(find.text("Couldn't load your news"), findsOneWidget);
-    expect(find.text('No articles yet'), findsNothing);
+    expect(find.text('Your news did not load'), findsOneWidget);
+    expect(find.text('Your feed is empty for now'), findsNothing);
 
     await tester.tap(find.text('Try again'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Bank story'), findsOneWidget);
-    expect(find.text("Couldn't load your news"), findsNothing);
+    expect(find.text('Your news did not load'), findsNothing);
   });
 
   testWidgets('a category that fails to load does not show the previous one\'s stories', (tester) async {
@@ -196,7 +192,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Oil story'), findsNothing);
-    expect(find.text("Couldn't load your news"), findsOneWidget);
+    expect(find.text('Your news did not load'), findsOneWidget);
   });
 
   testWidgets('a failed refresh keeps the stories on screen and says so', (tester) async {
@@ -226,9 +222,9 @@ void main() {
     expect(notifier.state.unread, 41);
   });
 
-  testWidgets('followed categories come first and are marked', (tester) async {
+  testWidgets('followed categories come first', (tester) async {
     await _pump(tester);
     expect(_left(tester, 'Energy'), lessThan(_left(tester, 'Banking')));
-    expect(find.byIcon(Icons.check_rounded), findsNWidgets(2));
+    expect(_left(tester, 'Quantum computing'), lessThan(_left(tester, 'Banking')));
   });
 }

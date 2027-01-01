@@ -37,6 +37,8 @@ final secureStorageProvider = Provider<FlutterSecureStorage>(
 );
 
 class AuthState {
+  /// The saved session is still being read, so it is not known yet whether to ask for a login.
+  final bool isRestoring;
   final bool isAuthenticated;
   final bool isLoading;
   final String? error;
@@ -45,6 +47,7 @@ class AuthState {
   final String? token;
 
   const AuthState({
+    this.isRestoring = false,
     this.isAuthenticated = false,
     this.isLoading = false,
     this.error,
@@ -56,6 +59,7 @@ class AuthState {
   /// Creates a copy with only the specified fields changed.
   /// Passing null for [error] clears any previous error message.
   AuthState copyWith({
+    bool? isRestoring,
     bool? isAuthenticated,
     bool? isLoading,
     String? error,
@@ -64,6 +68,7 @@ class AuthState {
     String? token,
   }) =>
       AuthState(
+        isRestoring: isRestoring ?? this.isRestoring,
         isAuthenticated: isAuthenticated ?? this.isAuthenticated,
         isLoading: isLoading ?? this.isLoading,
         error: error,
@@ -86,8 +91,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
   // does not write its tokens over the new session.
   int _session = 0;
 
-  AuthNotifier(this._repository, this._storage, this._ref) : super(const AuthState()) {
-    _restoreSession();
+  AuthNotifier(this._repository, this._storage, this._ref) : super(const AuthState(isRestoring: true)) {
+    _restoreSession().whenComplete(() {
+      if (mounted && state.isRestoring) state = state.copyWith(isRestoring: false);
+    });
   }
 
   @override

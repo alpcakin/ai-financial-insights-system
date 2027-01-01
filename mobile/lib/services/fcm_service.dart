@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -24,7 +25,7 @@ class FcmService {
     String? Function() authToken, {
     required void Function(Map<String, dynamic> data) onOpen,
   }) async {
-    if (kIsWeb) return;
+    if (kIsWeb || Firebase.apps.isEmpty) return;
     _onOpen = onOpen;
     await _initLocalNotifications();
 
@@ -76,7 +77,7 @@ class FcmService {
   }
 
   static Future<void> _initLocalNotifications() async {
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings('@drawable/ic_notification');
     const iosSettings = DarwinInitializationSettings();
     const initSettings = InitializationSettings(
       android: androidSettings,

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/constants.dart';
+import '../../core/theme.dart';
 import '../../data/models/manual_models.dart';
 import '../../data/models/news_models.dart';
 import '../../data/models/user_models.dart';
@@ -11,16 +11,8 @@ import '../../providers/manual_provider.dart';
 import '../../providers/news_provider.dart';
 import '../../providers/user_provider.dart';
 import '../../widgets/info_tip.dart';
-
-const _ink = Color(0xFF0F172A);
-const _muted = Color(0xFF64748B);
-const _faint = Color(0xFF94A3B8);
-const _line = Color(0xFFE2E8F0);
-const _accent = Color(0xFF3B82F6);
-const _accentSoft = Color(0xFFEFF6FF);
-const _neutralSoft = Color(0xFFF1F5F9);
-const _warning = Color(0xFFB45309);
-const _success = Color(0xFF10B981);
+import '../../widgets/layout.dart';
+import '../../widgets/settings.dart';
 
 const _kindNames = {
   'openai': 'OpenAI',
@@ -85,7 +77,7 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
   }
 
   void _show(String message) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) showMessage(context, message);
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -111,88 +103,66 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
     if (mounted) setState(() => _updatingProvider = false);
   }
 
-  Future<bool> _confirm(String title, String body) async {
-    final answer = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
-        ],
-      ),
-    );
-    return answer ?? false;
-  }
+  Future<bool> _confirm(String title, String body) =>
+      confirmRemoval(context, title: title, message: body, action: 'Delete');
 
-  void _openSheet(Widget sheet) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => sheet,
-    );
-  }
+  void _openSheet(Widget sheet) => showAppSheet<void>(context, sheet);
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(manualProvider);
     final settings = state.settings;
 
+    final List<Widget> content;
+    if (settings == null) {
+      content = [
+        if (state.error != null)
+          StateMessage.error(title: 'Your settings did not load', detail: state.error!, onRetry: _refresh)
+        else
+          const LoadingRows(),
+      ];
+    } else {
+      content = [
+        _ModeSection(
+          title: 'News package',
+          subtitle: 'Our sources, read by our AI models.',
+          value: settings.packageEnabled,
+          onChanged: (v) => _run(() => _notifier.updateSettings(_token, packageEnabled: v)),
+          children: settings.packageEnabled ? _packageOptions() : const [],
+        ),
+        _ModeSection(
+          title: 'My sources',
+          subtitle: 'Your feeds, read with your own API keys. Only you see them.',
+          note: !settings.manualEnabled && (state.sources.isNotEmpty || state.models.isNotEmpty)
+              ? 'Your sources and models are kept while My sources is off.'
+              : null,
+          value: settings.manualEnabled,
+          onChanged: (v) => _run(() => _notifier.updateSettings(_token, manualEnabled: v)),
+          children: settings.manualEnabled ? _manualOptions(state, settings) : const [],
+        ),
+      ];
+    }
+
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 16,
-        title: Text(
-          'News & AI',
-          style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700, color: _ink),
-        ),
+        titleSpacing: 0,
+        title: const Text('Feeds and AI models'),
         actions: const [
           InfoTip(
             'Both can be on. Changes apply from now on: what is already in your feed stays. News only '
-            'reaches the feed when it matches your portfolio, watchlist or topics.',
+            'reaches the feed when it matches your portfolio, watchlist or interests.',
           ),
-          SizedBox(width: 10),
+          SizedBox(width: 8),
         ],
       ),
-      body: settings == null
-          ? Center(
-              child: state.error != null
-                  ? Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Text(state.error!, textAlign: TextAlign.center, style: GoogleFonts.inter(color: _muted)),
-                    )
-                  : const CircularProgressIndicator(),
-            )
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-                children: [
-                  _ModeSection(
-                    icon: Icons.newspaper_rounded,
-                    title: 'News package',
-                    subtitle: 'Our sources, read by our AI models.',
-                    value: settings.packageEnabled,
-                    onChanged: (v) => _run(() => _notifier.updateSettings(_token, packageEnabled: v)),
-                    children: settings.packageEnabled ? _packageOptions() : const [],
-                  ),
-                  const SizedBox(height: 12),
-                  _ModeSection(
-                    icon: Icons.vpn_key_outlined,
-                    title: 'My sources',
-                    subtitle: 'Your feeds, read with your own API keys. Only you see them.',
-                    note: !settings.manualEnabled && (state.sources.isNotEmpty || state.models.isNotEmpty)
-                        ? 'Your sources and models are kept while My sources is off.'
-                        : null,
-                    value: settings.manualEnabled,
-                    onChanged: (v) => _run(() => _notifier.updateSettings(_token, manualEnabled: v)),
-                    children: settings.manualEnabled ? _manualOptions(state, settings) : const [],
-                  ),
-                ],
-              ),
-            ),
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 40),
+          children: content,
+        ),
+      ),
     );
   }
 
@@ -201,7 +171,6 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
     final selected = userState.profile?.aiProvider;
     return [
       const _BlockHeader(
-        icon: Icons.auto_awesome_rounded,
         title: 'Analysis model',
         info: 'Every article of the news package is analyzed by all available models. Your feed and alerts '
             'show the one you pick; if it has no result for an article, another model\'s analysis is shown '
@@ -218,16 +187,14 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
         )
       else
         for (final p in userState.providers)
-          _ChoiceRow(
+          RadioRow(
             title: p.displayName,
-            badge: p.isDefault ? 'Default' : null,
+            note: p.isDefault ? 'Default' : null,
             subtitle: p.model,
             selected: p.name == selected,
             onTap: _updatingProvider ? null : () => _selectProvider(p.name),
           ),
-      const _BlockDivider(),
       const _BlockHeader(
-        icon: Icons.public_rounded,
         title: 'Our sources',
         info: 'Chosen for credibility (Media Bias/Fact Check ratings, where one exists), real summaries rather '
             'than bare headlines, a fit with markets, business, technology and crypto, broad coverage and speed. '
@@ -239,6 +206,7 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
         builder: (context, snapshot) {
           if (snapshot.hasError) return _hint('The source list could not be loaded.');
           if (!snapshot.hasData) return _hint('Loading the sources…');
+          final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
           final sections = <String, List<String>>{};
           for (final s in snapshot.data!) {
             sections.putIfAbsent(s.outlet, () => []).add(s.section);
@@ -247,15 +215,13 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
             children: [
               for (final e in sections.entries)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 6),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SizedBox(
-                        width: 104,
-                        child: Text(e.key, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: _ink)),
-                      ),
-                      Expanded(child: Text(e.value.join(', '), style: GoogleFonts.inter(fontSize: 13, color: _muted))),
+                      Expanded(flex: largeText ? 3 : 2, child: Text(e.key, style: context.text.titleSmall)),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 3, child: Text(e.value.join(', '), style: context.text.bodyMedium)),
                     ],
                   ),
                 ),
@@ -272,12 +238,8 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
     final topicModel = state.models.where((m) => m.id == settings.topicModelId).firstOrNull;
     return [
       if (state.sources.isEmpty || !state.hasWorkingModel)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: _warningText('My sources needs at least one source and one working model.'),
-        ),
+        _warningText('My sources needs at least one source and one working model.'),
       const _BlockHeader(
-        icon: Icons.rss_feed_rounded,
         title: 'Feeds',
         info: 'Add an RSS or Atom address. What a feed already holds counts as seen; only what arrives '
             'afterwards is analyzed. Your own feeds can be read as often as every minute; the app\'s own feeds '
@@ -291,9 +253,7 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
             ? () => _show('You can have at most $_maxSources sources.')
             : () => _openSheet(const _AddSourceSheet()),
       ),
-      const _BlockDivider(),
       const _BlockHeader(
-        icon: Icons.vpn_key_outlined,
         title: 'AI models',
         info: 'Every model you add analyzes every new article from your feeds, on your own account. Your feed '
             'shows the one marked "In your feed"; open an article to compare the others.',
@@ -301,9 +261,8 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
       if (!settings.canStoreKeys) _warningText('This server cannot store API keys yet.'),
       for (final model in state.models) _modelRow(model, settings.selectedModelId),
       _addButton('Add a model', settings.canStoreKeys ? () => _openSheet(const _AddModelSheet()) : null),
-      const _BlockDivider(),
-      const _BlockHeader(icon: Icons.tune_rounded, title: 'Options'),
-      _switchRow(
+      const _BlockHeader(title: 'Options'),
+      SettingSwitch(
         title: 'Group reports of the same event',
         info: 'Turning it on uses our measured system, on our keys, only among your own articles: '
             'text-embedding-3-small finds candidates, SubQ Snap decides. Your articles\' titles and descriptions '
@@ -311,61 +270,27 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
             'an article out of analysis. It applies to new articles only. While it is on and the system is down, '
             'your articles wait instead of being analyzed one by one.',
         subtitle: settings.groupingEnabled
-            ? 'On: reports of one event become one card and are analyzed once.'
-            : 'Off: every article is its own card and is analyzed separately.',
+            ? 'On: reports of one event become one story and are analyzed once.'
+            : 'Off: every article is its own story and is analyzed separately.',
         value: settings.groupingEnabled,
         onChanged: (v) => _run(() => _notifier.updateSettings(_token, groupingEnabled: v)),
       ),
-      InkWell(
+      const Divider(indent: pageMargin, endIndent: pageMargin),
+      SettingRow(
+        title: 'Topic matching',
+        info: 'Decides which categories and topics of yours a new article relates to. SubQ Snap does '
+            'it on our key, only on your own articles; it was measured on our sources. Once you add '
+            'a model, you can pick it instead: it answers in the same call as its analysis, so it '
+            'costs no extra call, but this way was not measured. If it gives no answer, Snap answers '
+            'for that article.',
+        subtitle: topicModel == null ? 'SubQ Snap' : '${topicModel.label}, inside its analysis',
         onTap: state.models.isEmpty ? null : () => _chooseTopicMatcher(state.models, settings.topicModelId),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'Topic matching',
-                            style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: _ink),
-                          ),
-                        ),
-                        const InfoTip(
-                          'Decides which categories and topics of yours a new article relates to. SubQ Snap does '
-                          'it on our key, only on your own articles; it was measured on our sources. Once you add '
-                          'a model, you can pick it instead: it answers in the same call as its analysis, so it '
-                          'costs no extra call, but this way was not measured. If it gives no answer, Snap answers '
-                          'for that article.',
-                        ),
-                      ],
-                    ),
-                    Text(
-                      topicModel == null ? 'SubQ Snap' : '${topicModel.label}, inside its analysis',
-                      style: GoogleFonts.inter(fontSize: 12, color: _muted),
-                    ),
-                  ],
-                ),
-              ),
-              if (state.models.isNotEmpty) const Icon(Icons.chevron_right_rounded, color: _faint),
-            ],
-          ),
-        ),
       ),
     ];
   }
 
   Future<void> _chooseTopicMatcher(List<UserModel> models, String? selected) async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => _TopicMatcherSheet(models: models, selected: selected),
-    );
+    final picked = await showAppSheet<String>(context, _TopicMatcherSheet(models: models, selected: selected));
     if (picked != null) await _run(() => _notifier.setTopicModel(_token, picked.isEmpty ? null : picked));
   }
 
@@ -383,59 +308,24 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
   Widget _followTile(ManualSettings settings, List<UserSource> followed) {
     final on = settings.followPackageFeeds;
     final failing = followed.where((s) => s.lastError != null).length;
-    return Container(
-      margin: const EdgeInsets.only(top: 2, bottom: 6),
-      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      decoration: BoxDecoration(
-        color: on ? _accentSoft : _neutralSoft,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.newspaper_rounded, size: 20, color: on ? _accent : _faint),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Follow the app\'s feeds',
-                        style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: _ink),
-                      ),
-                    ),
-                    const InfoTip(
-                      'Reads the news package\'s feeds with your own models, as if you had added them. When the '
-                      'app adds or drops a feed, yours change with it. They bring a few hundred articles a day and '
-                      'every model you add analyzes each one on your account; same-event grouping analyzes reports '
-                      'of one event once.',
-                    ),
-                  ],
-                ),
-                Text(
-                  on && followed.isNotEmpty
-                      ? {for (final s in followed) s.name}.join(', ')
-                      : 'Our feeds, read by your models.',
-                  style: GoogleFonts.inter(fontSize: 12, color: _muted),
-                ),
-                if (failing > 0)
-                  Text(
-                    '$failing of them could not be read last time.',
-                    style: GoogleFonts.inter(fontSize: 11, color: _warning),
-                  ),
-              ],
-            ),
-          ),
-          Switch(
-            key: const ValueKey('follow-app-feeds'),
-            value: on,
-            activeThumbColor: _ink,
-            onChanged: (v) => _run(() => _notifier.updateSettings(_token, followPackageFeeds: v)),
-          ),
-        ],
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingSwitch(
+          key: const ValueKey('follow-app-feeds'),
+          title: 'Follow the app\'s feeds',
+          info: 'Reads the news package\'s feeds with your own models, as if you had added them. When the '
+              'app adds or drops a feed, yours change with it. They bring a few hundred articles a day and '
+              'every model you add analyzes each one on your account; same-event grouping analyzes reports '
+              'of one event once.',
+          subtitle: on && followed.isNotEmpty
+              ? {for (final s in followed) s.name}.join(', ')
+              : 'Our feeds, read by your models.',
+          value: on,
+          onChanged: (v) => _run(() => _notifier.updateSettings(_token, followPackageFeeds: v)),
+        ),
+        if (failing > 0) _warningText('$failing of them could not be read last time.'),
+      ],
     );
   }
 
@@ -452,39 +342,14 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
       _intervals[source.fetchIntervalMinutes] ?? 'Every ${source.fetchIntervalMinutes} minutes',
       host.isEmpty ? source.url : host,
     ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          _RowIcon(Icons.rss_feed_rounded, active: source.enabled),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  source.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.inter(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: source.enabled ? _ink : _faint,
-                  ),
-                ),
-                Text(
-                  details,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.inter(fontSize: 12, color: _muted),
-                ),
-                if (error != null) Text(error, style: GoogleFonts.inter(fontSize: 11, color: _warning)),
-              ],
-            ),
-          ),
-          PopupMenuButton<String>(
+    return _ItemRow(
+      title: source.name,
+      muted: !source.enabled,
+      lines: [details],
+      problem: error,
+      menu: PopupMenuButton<String>(
             tooltip: 'Options for ${source.name}',
-            icon: const Icon(Icons.more_vert_rounded, size: 20, color: _faint),
+            icon: Icon(Icons.more_vert_rounded, color: context.colors.muted),
             onSelected: (action) async {
               if (action == 'toggle') {
                 await _run(() => _notifier.updateSource(_token, source.id, enabled: !source.enabled));
@@ -497,8 +362,6 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
               const PopupMenuItem(value: 'delete', child: Text('Delete')),
             ],
           ),
-        ],
-      ),
     );
   }
 
@@ -514,47 +377,14 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
       if (model.label != model.model) model.model,
       'key ends in ${model.keyLast4}',
     ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          _RowIcon(Icons.smart_toy_outlined, active: stopped == null),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(model.label, style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: _ink)),
-                    if (selected)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(color: _accentSoft, borderRadius: BorderRadius.circular(6)),
-                        child: Text(
-                          'In your feed',
-                          style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w600, color: _accent),
-                        ),
-                      ),
-                  ],
-                ),
-                Text(details, style: GoogleFonts.inter(fontSize: 12, color: _muted)),
-                if (model.baseUrl != null)
-                  Text(
-                    model.baseUrl!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(fontSize: 11, color: _faint),
-                  ),
-                if (stopped != null) Text(stopped, style: GoogleFonts.inter(fontSize: 11, color: _warning)),
-              ],
-            ),
-          ),
-          PopupMenuButton<String>(
+    return _ItemRow(
+      title: model.label,
+      note: selected ? 'In your feed' : null,
+      lines: [details, ?model.baseUrl],
+      problem: stopped,
+      menu: PopupMenuButton<String>(
             tooltip: 'Options for ${model.label}',
-            icon: const Icon(Icons.more_vert_rounded, size: 20, color: _faint),
+            icon: Icon(Icons.more_vert_rounded, color: context.colors.muted),
             onSelected: (action) async {
               switch (action) {
                 case 'select':
@@ -573,84 +403,48 @@ class _ManualModeScreenState extends ConsumerState<ManualModeScreen> {
               const PopupMenuItem(value: 'delete', child: Text('Delete')),
             ],
           ),
-        ],
-      ),
     );
   }
 
-  Widget _switchRow({
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-    String? info,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(title, style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: _ink)),
-                    ),
-                    if (info != null) InfoTip(info),
-                  ],
-                ),
-                Text(subtitle, style: GoogleFonts.inter(fontSize: 12, color: _muted)),
-              ],
-            ),
+  Widget _addButton(String label, VoidCallback? onPressed) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onPressed,
+            icon: const Icon(Icons.add_rounded, size: 20),
+            label: Text(label),
           ),
-          Switch(value: value, onChanged: onChanged, activeThumbColor: _ink),
-        ],
-      ),
-    );
-  }
-
-  Widget _addButton(String label, VoidCallback? onPressed) => Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: onPressed,
-          style: TextButton.styleFrom(foregroundColor: _accent, padding: const EdgeInsets.symmetric(horizontal: 6)),
-          icon: const Icon(Icons.add_rounded, size: 18),
-          label: Text(label, style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
         ),
       );
 
   Widget _hint(String text) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Text(text, style: GoogleFonts.inter(fontSize: 12, color: _faint, height: 1.45)),
+        padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 6),
+        child: Text(text, style: context.text.bodySmall),
       );
 
   Widget _warningText(String text) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Text(text, style: GoogleFonts.inter(fontSize: 12, color: _warning, height: 1.45)),
+        padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 6),
+        child: Text(text, style: context.text.bodySmall?.copyWith(color: context.colors.caution)),
       );
 }
 
 /// The title of one group of options inside a mode.
 class _BlockHeader extends StatelessWidget {
-  final IconData icon;
   final String title;
   final String? info;
 
-  const _BlockHeader({required this.icon, required this.title, this.info});
+  const _BlockHeader({required this.title, this.info});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 14, bottom: 4),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(pageMargin, 16, pageMargin, 0),
+      constraints: const BoxConstraints(minHeight: 48),
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: context.colors.rule))),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: _accent),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(title, style: GoogleFonts.inter(fontSize: 14.5, fontWeight: FontWeight.w700, color: _ink)),
-          ),
+          Flexible(child: Semantics(header: true, child: Text(title, style: context.text.titleMedium))),
           if (info != null) InfoTip(info!),
         ],
       ),
@@ -658,88 +452,51 @@ class _BlockHeader extends StatelessWidget {
   }
 }
 
-class _BlockDivider extends StatelessWidget {
-  const _BlockDivider();
-
-  @override
-  Widget build(BuildContext context) =>
-      const Padding(padding: EdgeInsets.only(top: 10), child: Divider(height: 1, color: _line));
-}
-
-class _RowIcon extends StatelessWidget {
-  final IconData icon;
-  final bool active;
-
-  const _RowIcon(this.icon, {required this.active});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(color: _neutralSoft, borderRadius: BorderRadius.circular(9)),
-      child: Icon(icon, size: 17, color: active ? const Color(0xFF475569) : _faint),
-    );
-  }
-}
-
-/// A radio-style choice: the package's analysis model or the topic matcher.
-class _ChoiceRow extends StatelessWidget {
+/// A feed or a model the user added, with its menu.
+class _ItemRow extends StatelessWidget {
   final String title;
-  final String subtitle;
-  final bool selected;
-  final VoidCallback? onTap;
-  final String? badge;
+  final String? note;
+  final List<String> lines;
+  final String? problem;
+  final bool muted;
+  final Widget menu;
 
-  const _ChoiceRow({
+  const _ItemRow({
     required this.title,
-    required this.subtitle,
-    required this.selected,
-    required this.onTap,
-    this.badge,
+    required this.lines,
+    required this.menu,
+    this.note,
+    this.problem,
+    this.muted = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: selected ? null : onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            Icon(
-              selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-              size: 20,
-              color: selected ? _ink : _faint,
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(pageMargin, 8, 8, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(title, style: context.text.titleSmall?.copyWith(color: muted ? c.muted : null)),
+                    if (note != null) Text(note!, style: context.text.labelMedium?.copyWith(color: c.accent)),
+                  ],
+                ),
+                for (final line in lines)
+                  Text(line, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.text.bodySmall),
+                if (problem != null) Text(problem!, style: context.text.bodySmall?.copyWith(color: c.caution)),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(title, style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: _ink)),
-                      if (badge != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(color: _neutralSoft, borderRadius: BorderRadius.circular(6)),
-                          child: Text(
-                            badge!,
-                            style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: _muted),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(subtitle, style: GoogleFonts.inter(fontSize: 12, color: _muted)),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+          menu,
+        ],
       ),
     );
   }
@@ -753,43 +510,32 @@ class _TopicMatcherSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Topic matching', style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w800, color: _ink)),
-            const SizedBox(height: 6),
-            Text(
-              'Decides which categories and topics of yours a new article relates to.',
-              style: GoogleFonts.inter(fontSize: 13, color: _muted, height: 1.4),
-            ),
-            const SizedBox(height: 8),
-            _ChoiceRow(
-              title: 'SubQ Snap',
-              subtitle: 'Our measured system, on our key, only on your own articles.',
-              selected: selected == null,
-              onTap: () => Navigator.pop(context, ''),
-            ),
-            for (final m in models)
-              _ChoiceRow(
-                title: m.label,
-                subtitle: 'In the same call as its analysis, no extra call.',
-                selected: selected == m.id,
-                onTap: () => Navigator.pop(context, m.id),
-              ),
-          ],
+    return SheetBody(
+      title: 'Topic matching',
+      subtitle: 'Decides which categories and topics of yours a new article relates to.',
+      children: [
+        RadioRow(
+          title: 'SubQ Snap',
+          subtitle: 'Our measured system, on our key, only on your own articles.',
+          selected: selected == null,
+          margin: 0,
+          onTap: () => Navigator.pop(context, ''),
         ),
-      ),
+        for (final m in models)
+          RadioRow(
+            title: m.label,
+            subtitle: 'In the same call as its analysis, no extra call.',
+            selected: selected == m.id,
+            margin: 0,
+            onTap: () => Navigator.pop(context, m.id),
+          ),
+      ],
     );
   }
 }
 
 /// One of the two ways news reaches the feed. Its options open beneath it while it is on.
 class _ModeSection extends StatelessWidget {
-  final IconData icon;
   final String title;
   final String subtitle;
   final String? note;
@@ -798,7 +544,6 @@ class _ModeSection extends StatelessWidget {
   final List<Widget> children;
 
   const _ModeSection({
-    required this.icon,
     required this.title,
     required this.subtitle,
     required this.value,
@@ -809,67 +554,32 @@ class _ModeSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: value ? _accent : _line, width: value ? 1.5 : 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionHeader(
+          title,
+          actionShift: 0,
+          action: Semantics(label: title, child: Switch(value: value, onChanged: onChanged)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+          child: Text(subtitle, style: context.text.bodyMedium?.copyWith(color: context.colors.muted)),
+        ),
+        if (note != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: value ? _accentSoft : _neutralSoft,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, size: 20, color: value ? _accent : _faint),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700, color: _ink)),
-                      const SizedBox(height: 2),
-                      Text(subtitle, style: GoogleFonts.inter(fontSize: 12, color: _muted, height: 1.35)),
-                      if (note != null) ...[
-                        const SizedBox(height: 4),
-                        Text(note!, style: GoogleFonts.inter(fontSize: 11.5, color: _faint, height: 1.35)),
-                      ],
-                    ],
-                  ),
-                ),
-                Switch(value: value, onChanged: onChanged, activeThumbColor: _ink),
-              ],
-            ),
+            padding: const EdgeInsets.fromLTRB(pageMargin, 4, pageMargin, 0),
+            child: Text(note!, style: context.text.bodySmall),
           ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: children.isEmpty
-                ? const SizedBox(width: double.infinity)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Divider(height: 1, color: _line),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-                      ),
-                    ],
-                  ),
-          ),
-        ],
-      ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: children.isEmpty
+              ? const SizedBox(width: double.infinity)
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        ),
+      ],
     );
   }
 }
@@ -923,8 +633,8 @@ class _AddSourceSheetState extends ConsumerState<_AddSourceSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return _SheetBody(
-      title: 'Add a source',
+    return _FormSheet(
+      title: 'Add a feed',
       error: _error,
       busy: _busy,
       actionLabel: 'Check and add',
@@ -936,14 +646,15 @@ class _AddSourceSheetState extends ConsumerState<_AddSourceSheet> {
           autocorrect: false,
           decoration: const InputDecoration(labelText: 'RSS or Atom address', hintText: 'https://...'),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         TextField(
           controller: _name,
           decoration: const InputDecoration(labelText: 'Name (optional)', hintText: 'The feed\'s own title'),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         DropdownButtonFormField<int>(
           isExpanded: true,
+          style: context.text.bodyLarge,
           initialValue: _interval,
           decoration: const InputDecoration(labelText: 'Check it'),
           items: _intervals.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
@@ -1002,21 +713,9 @@ class _AddModelSheetState extends ConsumerState<_AddModelSheet> {
             baseUrl: _kind == 'compatible' ? _address.text.trim() : null,
           );
       if (mounted) {
-        final messenger = ScaffoldMessenger.of(context);
+        final label = _label.text.trim();
+        showMessage(context, '${label.isEmpty ? _model.text.trim() : label} works and reads your feeds from now on.');
         Navigator.pop(context);
-        messenger.showSnackBar(SnackBar(
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 1),
-          backgroundColor: _success,
-          content: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.check_circle, color: Colors.white, size: 20),
-              const SizedBox(width: 8),
-              Text('Successful', style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: Colors.white)),
-            ],
-          ),
-        ));
       }
     } on ManualException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -1029,7 +728,7 @@ class _AddModelSheetState extends ConsumerState<_AddModelSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return _SheetBody(
+    return _FormSheet(
       title: 'Add a model',
       error: _error,
       busy: _busy,
@@ -1039,19 +738,17 @@ class _AddModelSheetState extends ConsumerState<_AddModelSheet> {
         if (sendsKeysUnencrypted(AppConstants.baseUrl))
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
-              'This connection to the server is not encrypted. Do not enter a real key.',
-              style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFFEF4444)),
-            ),
+            child: const FormError('This connection to the server is not encrypted. Do not enter a real key.'),
           ),
         DropdownButtonFormField<String>(
           isExpanded: true,
+          style: context.text.bodyLarge,
           initialValue: _kind,
           decoration: const InputDecoration(labelText: 'Provider'),
           items: _kindNames.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
           onChanged: (v) => setState(() => _kind = v ?? 'openai'),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         if (_kind == 'compatible') ...[
           TextField(
             controller: _address,
@@ -1059,14 +756,14 @@ class _AddModelSheetState extends ConsumerState<_AddModelSheet> {
             autocorrect: false,
             decoration: const InputDecoration(labelText: 'Address', hintText: 'https://.../v1'),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
         ],
         TextField(
           controller: _model,
           autocorrect: false,
           decoration: const InputDecoration(labelText: 'Model name'),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         TextField(
           controller: _key,
           obscureText: true,
@@ -1074,7 +771,7 @@ class _AddModelSheetState extends ConsumerState<_AddModelSheet> {
           enableSuggestions: false,
           decoration: const InputDecoration(labelText: 'API key'),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         TextField(
           controller: _label,
           decoration: const InputDecoration(labelText: 'Name in the app (optional)'),
@@ -1084,14 +781,15 @@ class _AddModelSheetState extends ConsumerState<_AddModelSheet> {
           'Saving makes one test call on your account. The key is stored encrypted, is never shown again and '
           'is deleted with the model or your account. From then on this model analyzes every new article from '
           'your sources at your cost, with no daily limit.',
-          style: GoogleFonts.inter(fontSize: 11, color: _faint, height: 1.45),
+          style: context.text.bodySmall,
         ),
       ],
     );
   }
 }
 
-class _SheetBody extends StatelessWidget {
+/// A form in a sheet, with its error above the button.
+class _FormSheet extends StatelessWidget {
   final String title;
   final String? error;
   final bool busy;
@@ -1099,7 +797,7 @@ class _SheetBody extends StatelessWidget {
   final VoidCallback onAction;
   final List<Widget> children;
 
-  const _SheetBody({
+  const _FormSheet({
     required this.title,
     required this.error,
     required this.busy,
@@ -1109,31 +807,13 @@ class _SheetBody extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(title, style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w800, color: _ink)),
-            const SizedBox(height: 16),
-            ...children,
-            if (error != null) ...[
-              const SizedBox(height: 12),
-              Text(error!, style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFFEF4444))),
-            ],
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: busy ? null : onAction,
-              child: busy
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Text(actionLabel, style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SheetBody(
+        title: title,
+        children: [
+          ...children,
+          if (error != null) ...[const SizedBox(height: 14), FormError(error!)],
+          const SizedBox(height: 20),
+          SubmitButton(label: actionLabel, busy: busy, onPressed: onAction),
+        ],
+      );
 }

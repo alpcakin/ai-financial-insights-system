@@ -11,3 +11,9 @@ final assetCatalogProvider = FutureProvider<List<AssetInfo>>((ref) {
   final token = ref.watch(authProvider.select((s) => s.token)) ?? '';
   return ref.read(assetRepositoryProvider).getAssets(token);
 });
+
+/// The currency an asset is bought in.
+final assetCurrencyProvider = FutureProvider.autoDispose.family<String, String>((ref, symbol) {
+  final token = ref.watch(authProvider.select((s) => s.token)) ?? '';
+  return ref.read(assetRepositoryProvider).getCurrency(token, symbol);
+});
