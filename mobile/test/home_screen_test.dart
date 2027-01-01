@@ -315,6 +315,7 @@ void main() {
           ])),
     ], size: const Size(320, 1400));
 
+    expect(tester.getSize(find.text('All time')).height, tester.getSize(find.text('Today')).height);
     expect(tester.takeException(), isNull);
   });
 }

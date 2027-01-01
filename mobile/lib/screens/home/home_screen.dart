@@ -394,8 +394,8 @@ class _NewsSearchBar extends StatelessWidget {
   }
 }
 
-/// What the portfolio is worth and its last 30 days, with today's move and the
-/// all-time result side by side beneath them.
+/// What the portfolio is worth next to its last 30 days, with today's move and
+/// the all-time result side by side beneath them.
 class _Summary extends ConsumerWidget {
   final PortfolioState state;
 
@@ -408,41 +408,55 @@ class _Summary extends ConsumerWidget {
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(child: Text('Portfolio value', style: GoogleFonts.inter(fontSize: 13, color: _muted))),
-              if (history.length >= 2) Text('30 days', style: GoogleFonts.inter(fontSize: 12, color: _muted)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Portfolio value', style: GoogleFonts.inter(fontSize: 12, color: _muted)),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        formatAmount(state.totalValue),
+                        style: GoogleFonts.inter(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                          color: _ink,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (history.length >= 2) ...[
+                const SizedBox(width: 16),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Sparkline(
+                      values: history,
+                      color: history.last >= history.first ? _green : _red,
+                      height: 32,
+                      filled: true,
+                    ),
+                    const SizedBox(height: 2),
+                    Text('30 days', style: GoogleFonts.inter(fontSize: 11, color: _muted)),
+                  ],
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              formatAmount(state.totalValue),
-              style: GoogleFonts.inter(fontSize: 34, fontWeight: FontWeight.w700, color: _ink, letterSpacing: -1),
-            ),
-          ),
-          if (history.length >= 2) ...[
-            const SizedBox(height: 8),
-            Sparkline(
-              values: history,
-              color: history.last >= history.first ? _green : _red,
-              width: double.infinity,
-              height: 56,
-              filled: true,
-            ),
-          ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -490,24 +504,33 @@ class _ChangeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(12)),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(10)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: GoogleFonts.inter(fontSize: 12, color: _muted)),
-          const SizedBox(height: 2),
+          Row(
+            children: [
+              Text(label, style: GoogleFonts.inter(fontSize: 12, color: _muted)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '${pct >= 0 ? '▲' : '▼'} ${pct.abs().toStringAsFixed(2)}%',
+                    style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+                  ),
+                ),
+              ),
+            ],
+          ),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               formatAmount(amount, signed: true),
-              style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700, color: color),
+              style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700, color: color),
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${pct >= 0 ? '▲' : '▼'} ${pct.abs().toStringAsFixed(2)}%',
-            style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: color),
           ),
         ],
       ),
