@@ -39,9 +39,8 @@ List<AlertItem> todayImpactAlerts(List<AlertItem> alerts) {
     ..sort((a, b) => (b.severity ?? 0).compareTo(a.severity ?? 0));
 }
 
-/// What the user's portfolio is worth and the assets themselves. Every row shows two
-/// numbers and the level of today's important news; the stories are on the asset's
-/// page and in News.
+/// What the user's portfolio is worth, which of their assets have important news today,
+/// and the assets themselves. The stories are on the asset's page and in News.
 class HomeScreen extends ConsumerStatefulWidget {
   final ScrollController? scroll;
 
@@ -114,11 +113,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final names = {
       for (final a in ref.watch(assetCatalogProvider).valueOrNull ?? const <AssetInfo>[]) a.symbol: a.name,
     };
-    // The strongest of today's important stories per asset, shown on its row.
-    final newsLevel = <String, int>{};
+    final tracked = {
+      for (final a in portfolio.assets) a.assetSymbol,
+      for (final w in watchlist.items) w.assetSymbol,
+    };
+    // Each asset once, with the strongest of its stories.
+    final impacted = <String, int>{};
     for (final alert in today) {
       final symbol = alert.assetSymbol;
-      if (symbol != null) newsLevel.putIfAbsent(symbol, () => alert.severity ?? 3);
+      if (symbol != null && tracked.contains(symbol)) impacted.putIfAbsent(symbol, () => alert.severity ?? 3);
     }
 
     // With assets on screen a failed refresh keeps them and says so here.
@@ -140,6 +143,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } else {
       content = [
         if (hasHoldings) PortfolioSummary(state: portfolio),
+        if (impacted.isNotEmpty) _ImpactedAssets(levels: impacted),
         SectionHeader('Holdings', action: _AddButton(tooltip: 'Add a holding', onPressed: _addHolding)),
         if (!hasHoldings && portfolio.error != null)
           _NotLoaded('Your holdings did not load.', onRetry: _refresh)
@@ -156,7 +160,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   subtitle: names[asset.assetSymbol] ?? assetTypeLabel(asset.assetType),
                   amount: asset.currentValue != null ? formatAmount(asset.currentValue!) : '–',
                   changePct: asset.dailyChangePct,
-                  newsLevel: newsLevel[asset.assetSymbol],
                   onTap: () => openAssetPage(context, ref, asset.assetSymbol),
                 ),
               ),
@@ -177,7 +180,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   subtitle: names[item.assetSymbol] ?? assetTypeLabel(item.assetType),
                   amount: item.currentPrice != null ? formatPrice(item.currentPrice!) : '–',
                   changePct: item.priceChangePct,
-                  newsLevel: newsLevel[item.assetSymbol],
                   onTap: () => openAssetPage(context, ref, item.assetSymbol),
                 ),
               ),
@@ -356,6 +358,77 @@ class _PortfolioSummaryState extends ConsumerState<PortfolioSummary> {
 
 /// Every category and own topic the user follows, in the order they were followed,
 /// each opening News filtered by it.
+/// The held and watched assets with important news today, the strongest first. Each one
+/// opens its page, where the stories are.
+class _ImpactedAssets extends ConsumerWidget {
+  final Map<String, int> levels;
+
+  const _ImpactedAssets({required this.levels});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Padding(
+        padding: const EdgeInsets.fromLTRB(pageMargin, 24, pageMargin, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text('Impacted assets today', textAlign: TextAlign.center, style: context.text.bodySmall),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 16,
+              children: [
+                for (final MapEntry(key: symbol, value: level) in levels.entries)
+                  _ImpactedAsset(
+                    symbol: symbol,
+                    level: level,
+                    onTap: () => openAssetPage(context, ref, symbol),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+}
+
+class _ImpactedAsset extends StatelessWidget {
+  final String symbol;
+  final int level;
+  final VoidCallback onTap;
+
+  const _ImpactedAsset({required this.symbol, required this.level, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AssetLogo(symbol, size: 30),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(symbol, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.text.labelLarge),
+                      Text(severityLabel(level), style: context.text.bodySmall),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
 class _Interests extends ConsumerWidget {
   final void Function(String category) onOpen;
   final VoidCallback onEdit;
@@ -424,7 +497,6 @@ class _AssetRow extends StatelessWidget {
   final String subtitle;
   final String amount;
   final double? changePct;
-  final int? newsLevel;
   final VoidCallback onTap;
 
   const _AssetRow({
@@ -432,7 +504,6 @@ class _AssetRow extends StatelessWidget {
     required this.subtitle,
     required this.amount,
     required this.changePct,
-    required this.newsLevel,
     required this.onTap,
   });
 
@@ -459,20 +530,7 @@ class _AssetRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(symbol, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.text.titleSmall),
-                      ),
-                      if (newsLevel != null) ...[
-                        const SizedBox(width: 8),
-                        Tooltip(
-                          message: '${severityLabel(newsLevel!)} impact news today',
-                          child: ExcludeSemantics(child: ImpactBars(newsLevel!, height: 11)),
-                        ),
-                      ],
-                    ],
-                  ),
+                  Text(symbol, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.text.titleSmall),
                   const SizedBox(height: 2),
                   Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.text.bodySmall),
                   // Side by side, large text would leave no room for the name.

@@ -165,7 +165,7 @@ void main() {
     );
     const oil = WatchlistItem(id: 'w1', assetSymbol: 'XOM', assetType: 'stock', addedAt: '2026-11-01T00:00:00Z');
 
-    testWidgets('shows only the user\'s own assets, each with its direction', (tester) async {
+    testWidgets('shows only the user\'s own assets, each with its direction and level', (tester) async {
       final semantics = tester.ensureSemantics();
       await _pump(
         tester,
@@ -179,6 +179,8 @@ void main() {
       expect(find.bySemanticsLabel(RegExp('DAL: negative, High')), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('XOM: positive, Medium')), findsOneWidget);
       semantics.dispose();
+      expect(find.text('High'), findsOneWidget);
+      expect(find.text('Medium'), findsOneWidget);
       expect(find.text('CVX'), findsNothing);
     });
 

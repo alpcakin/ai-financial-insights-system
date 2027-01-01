@@ -57,14 +57,18 @@ class ArticleRow extends ConsumerWidget {
                   child: Text.rich(
                     TextSpan(children: [
                       if (source != null)
-                        TextSpan(text: article.sources.length > 1 ? '$source +${article.sources.length - 1}' : source),
+                        TextSpan(text: source),
+                      if (source != null && article.sources.length > 1)
+                        TextSpan(
+                          text: ' +${article.sources.length - 1}',
+                          style: TextStyle(color: c.ink, fontWeight: FontWeight.w700),
+                        ),
                       if (time.isNotEmpty) TextSpan(text: source == null ? time : ' · $time'),
                       if (article.isManual) const TextSpan(text: ' · Your source'),
-                      if (article.analyzedByName != null)
-                        TextSpan(
-                          text: ' · ${article.analyzedByName}',
-                          style: article.isFallback ? TextStyle(color: c.caution) : null,
-                        ),
+                      if (article.analyzedByName != null) ...[
+                        const TextSpan(text: ' · '),
+                        TextSpan(text: article.analyzedByName, style: TextStyle(color: c.model)),
+                      ],
                     ]),
                     style: context.text.labelSmall,
                   ),
@@ -344,7 +348,13 @@ class _ArticleScreenState extends ConsumerState<ArticleScreen> {
                 if (summary != null) ...[const SizedBox(height: 10), Text(summary, style: context.text.bodyLarge)],
                 if (_analyses.length <= 1 && article.analyzedByName != null) ...[
                   const SizedBox(height: 10),
-                  Text('Analyzed by ${article.analyzedByName}', style: context.text.bodySmall),
+                  Text.rich(
+                    TextSpan(
+                      text: 'Analyzed by ',
+                      children: [TextSpan(text: article.analyzedByName, style: TextStyle(color: c.model))],
+                    ),
+                    style: context.text.bodySmall,
+                  ),
                 ],
               ],
             ),

@@ -9,10 +9,11 @@ class AssetLogo extends StatelessWidget {
 
   const AssetLogo(this.symbol, {super.key, this.size = 38});
 
-  /// "BTC-USD" and "GC=F" read as "BTC" and "GC".
+  /// "BTC-USD" and "GC=F" read as "BTC" and "GC", or as one letter where it is small.
   String get _letters {
     final ticker = symbol.split(RegExp('[^A-Za-z0-9]')).firstWhere((part) => part.isNotEmpty, orElse: () => symbol);
-    return ticker.length > 4 ? ticker.substring(0, 4) : ticker;
+    final fits = size < 32 ? 1 : 4;
+    return ticker.length > fits ? ticker.substring(0, fits) : ticker;
   }
 
   @override

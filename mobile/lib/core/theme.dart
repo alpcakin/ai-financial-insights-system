@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 /// The app's colors. Each one has a single job: [accent] marks what can be tapped,
-/// [gain] and [loss] only ever mean direction, and [caution] is a warning.
+/// [gain] and [loss] only ever mean direction, [caution] is a warning, and [model]
+/// names the AI model that wrote an analysis.
 @immutable
 class AppColors extends ThemeExtension<AppColors> {
   final Color paper;
@@ -35,6 +36,8 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.caution,
     required this.cautionWash,
   });
+
+  Color get model => caution;
 
   static const light = AppColors(
     paper: Color(0xFFFFFFFF),

@@ -50,7 +50,6 @@ class AlertRow extends StatelessWidget {
     final meta = [
       if (_isImpact && severity != null) '${severityLabel(severity)} impact' else if (!_isModelStopped) 'Price move',
       timeAgo(alert.createdAt),
-      if (alert.aiProviderName != null) alert.aiProviderName!,
     ].join(' · ');
 
     return InkWell(
@@ -93,7 +92,18 @@ class AlertRow extends StatelessWidget {
                     style: context.text.bodyMedium,
                   ),
                   const SizedBox(height: 5),
-                  Text(meta, style: context.text.labelSmall),
+                  Text.rich(
+                    TextSpan(
+                      text: meta,
+                      children: [
+                        if (alert.aiProviderName != null) ...[
+                          const TextSpan(text: ' · '),
+                          TextSpan(text: alert.aiProviderName, style: TextStyle(color: c.model)),
+                        ],
+                      ],
+                    ),
+                    style: context.text.labelSmall,
+                  ),
                 ],
               ),
             ),

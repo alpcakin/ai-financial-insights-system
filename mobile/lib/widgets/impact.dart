@@ -161,7 +161,7 @@ class AssetImpactTag extends StatelessWidget {
             const SizedBox(width: 6),
             DirectionMark.of(impact),
             const SizedBox(width: 5),
-            ImpactBars(severity, height: 11),
+            Text(severityLabel(severity), style: context.text.labelMedium),
           ],
         ),
       ),
