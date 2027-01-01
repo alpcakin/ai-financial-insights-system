@@ -114,7 +114,8 @@ def snap_topics_http():
 @pytest.fixture(autouse=True)
 def _no_live_quotes(monkeypatch):
     """No test reaches Yahoo for a live price; a test that needs one sets it."""
-    from app.services import quote_service
+    from app.services import currency_service, quote_service
+    currency_service.clear()
     quote_service.clear()
     monkeypatch.setattr(quote_service, "daily_closes", lambda *args, **kwargs: {})
 

@@ -25,6 +25,7 @@ def test_crypto_day_closes_with_its_last_hourly_price(mock_ticker):
 def test_stock_closes_come_from_unadjusted_daily_bars(mock_ticker):
     daily = pd.Series([10.0, 11.0], index=pd.date_range("2026-11-19", periods=2, tz="America/New_York"))
     mock_ticker.return_value.history.return_value = pd.DataFrame({"Close": daily})
+    mock_ticker.return_value.history_metadata = {"currency": "USD"}
     assert daily_closes("AAPL", "stock") == {"2026-11-19": 10.0, "2026-11-20": 11.0}
     assert mock_ticker.return_value.history.call_args.kwargs["auto_adjust"] is False
 

@@ -1,14 +1,18 @@
+from datetime import date, timedelta
 from typing import Annotated
 
-from pydantic import BaseModel, StringConstraints, field_validator
+from pydantic import BaseModel, StringConstraints, field_validator, model_validator
 
 AssetSymbol = Annotated[str, StringConstraints(min_length=1, max_length=20, strip_whitespace=True)]
+Currency = Annotated[str, StringConstraints(pattern=r'^[A-Z]{3}$')]
 
 
 class AddAssetRequest(BaseModel):
     asset_symbol: AssetSymbol
     quantity: float
     purchase_price: float
+    currency: Currency = 'USD'
+    purchase_date: date | None = None
 
     @field_validator('quantity', 'purchase_price')
     @classmethod
@@ -16,6 +20,15 @@ class AddAssetRequest(BaseModel):
         if v <= 0:
             raise ValueError('must be greater than 0')
         return v
+
+    @model_validator(mode='after')
+    def foreign_price_needs_its_day(self):
+        if self.currency != 'USD' and self.purchase_date is None:
+            raise ValueError('purchase_date is required for a price that is not in dollars')
+        # A day of slack: it may already be tomorrow where the user is.
+        if self.purchase_date and self.purchase_date > date.today() + timedelta(days=1):
+            raise ValueError('purchase_date cannot be in the future')
+        return self
 
 
 class UpdateAssetRequest(BaseModel):

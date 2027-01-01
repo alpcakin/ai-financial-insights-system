@@ -60,6 +60,19 @@ def test_get_portfolio_without_a_price_still_lists_the_holding():
     assert aapl.current_price is None and aapl.current_value is None
 
 
+def test_a_holding_without_a_price_is_no_loss(monkeypatch):
+    def closes(symbol, *args, **kwargs):
+        return {"2026-04-27": 149.0, "2026-04-28": 160.0} if symbol == "AAPL" else {}
+
+    monkeypatch.setattr("app.services.quote_service.daily_closes", closes)
+    unpriced = {**ASSET_ROW, "id": "a2", "asset_symbol": "MSFT", "purchase_price": 400.0}
+    result = get_portfolio(make_db({"portfolio": [ASSET_ROW, unpriced]}), "u1")
+    assert len(result.assets) == 2
+    assert result.total_value == 1600.0
+    assert result.total_pnl == 100.0
+    assert result.total_pnl_pct == 6.67
+
+
 def test_add_asset_success(monkeypatch):
     _closes(monkeypatch, {"2026-04-27": 149.0, "2026-04-28": 155.0})
     db = make_db({})
@@ -84,6 +97,34 @@ def test_a_second_purchase_joins_the_holding_at_the_average_cost():
     update.eq.assert_called_with("id", "a1")
     update.insert.assert_not_called()
     assert result.quantity == 30.0 and result.purchase_price == 170.0
+
+
+def _foreign_purchase():
+    return AddAssetRequest(
+        asset_symbol="AAPL", quantity=10, purchase_price=39000, currency="HUF", purchase_date=date(2026, 12, 10),
+    )
+
+
+def test_a_foreign_purchase_is_stored_in_dollars_at_that_days_rate(monkeypatch):
+    asked = []
+    monkeypatch.setattr("app.services.portfolio_service.rate_on", lambda *args: asked.append(args) or 0.003)
+    insert = chain_mock([{**ASSET_ROW}])
+    db = make_db({})
+    db.table.side_effect = [chain_mock(CATALOG), chain_mock([]), insert, chain_mock([]), chain_mock([])]
+    add_asset(db, "u1", _foreign_purchase())
+    assert asked == [("HUF", date(2026, 12, 10))]
+    assert insert.insert.call_args.args[0]["purchase_price"] == pytest.approx(117.0)
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("Yahoo down")])
+def test_a_foreign_purchase_without_a_rate_is_not_stored(monkeypatch, failure):
+    rate = MagicMock(return_value=None, side_effect=failure)
+    monkeypatch.setattr("app.services.portfolio_service.rate_on", rate)
+    db = make_db({})
+    db.table.side_effect = [chain_mock(CATALOG)]
+    with pytest.raises(HTTPException) as exc:
+        add_asset(db, "u1", _foreign_purchase())
+    assert exc.value.status_code == 502
 
 
 def test_add_asset_without_a_price():

@@ -13,6 +13,7 @@ import yfinance as yf
 from supabase import Client
 
 from app.services.asset_catalog import LISTED_STATUSES, load_catalog
+from app.services.currency_service import major_unit, to_dollars
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ KEEP_DAYS = 120
 
 
 def daily_closes(symbol: str, asset_type: str, period: str = FETCH_PERIOD) -> dict[str, float]:
-    """Close of each day as ISO date to price; today's is the latest price. Crypto
+    """Close of each day as ISO date to price in dollars; today's is the latest price. Crypto
     days are UTC days closed by their last hourly price: Yahoo rounds the daily bars
     of coins worth a fraction of a cent (DEVELOPMENT_JOURNAL.md 2.92). Prices are not
     adjusted for dividends, like the prices the app shows."""
@@ -37,7 +38,15 @@ def daily_closes(symbol: str, asset_type: str, period: str = FETCH_PERIOD) -> di
         closes = hourly.groupby(hourly.index.date).last()
         return {day.isoformat(): float(price) for day, price in closes.items()}
     daily = ticker.history(period=period, interval="1d", auto_adjust=False)["Close"].dropna()
-    return {stamp.date().isoformat(): float(price) for stamp, price in daily.items()}
+    closes = {stamp.date().isoformat(): float(price) for stamp, price in daily.items()}
+    return to_dollars(closes, ticker.history_metadata.get("currency"))
+
+
+def price_currency(symbol: str) -> str | None:
+    """The currency an asset is bought in, such as HUF for OTP.BD; None when Yahoo
+    does not say."""
+    currency = yf.Ticker(symbol).history_metadata.get("currency")
+    return major_unit(currency)[0] if currency else None
 
 
 def _fetch(symbol: str, asset_type: str) -> dict[str, float]:

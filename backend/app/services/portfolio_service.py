@@ -1,3 +1,4 @@
+import logging
 from datetime import date, timedelta
 
 from fastapi import HTTPException, status
@@ -5,9 +6,12 @@ from supabase import Client
 
 from app.models.portfolio import AddAssetRequest, AssetResponse, PortfolioResponse, UpdateAssetRequest
 from app.services.asset_catalog import LISTED_STATUSES, get_asset
+from app.services.currency_service import rate_on
 from app.services.price_history_service import read_closes
 from app.services.quote_service import Quote, get_quote, get_quotes
 from app.services.topic_service import auto_subscribe, auto_unsubscribe
+
+logger = logging.getLogger(__name__)
 
 
 def _response(row: dict, quote: Quote) -> AssetResponse:
@@ -40,8 +44,9 @@ def get_portfolio(db: Client, user_id: str) -> PortfolioResponse:
     for row in result.data:
         asset = _response(row, quotes[row['asset_symbol']])
         assets.append(asset)
-        total_cost += row['purchase_price'] * row['quantity']
+        # Without a price, neither side counts; the cost alone would read as a loss.
         if asset.current_value is not None:
+            total_cost += row['purchase_price'] * row['quantity']
             total_value += asset.current_value
         if asset.daily_change is not None:
             total_daily_change += asset.daily_change * row['quantity']
@@ -90,6 +95,23 @@ def get_portfolio_history(db: Client, user_id: str, days: int) -> dict:
     return {"points": points}
 
 
+def _dollar_price(request: AddAssetRequest) -> float:
+    """The price paid in dollars, at the rate of the purchase day."""
+    if request.currency == 'USD':
+        return request.purchase_price
+    try:
+        rate = rate_on(request.currency, request.purchase_date)
+    except Exception as e:
+        logger.warning('Could not fetch the %s rate: %s', request.currency, e)
+        rate = None
+    if rate is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f'No exchange rate for {request.currency} on that day. Try again later or enter another date.',
+        )
+    return request.purchase_price * rate
+
+
 def add_asset(db: Client, user_id: str, request: AddAssetRequest) -> AssetResponse:
     """Add a holding. A second purchase of an asset already held joins that holding
     at the average cost of both, as a broker shows it, instead of being refused."""
@@ -100,6 +122,7 @@ def add_asset(db: Client, user_id: str, request: AddAssetRequest) -> AssetRespon
             detail='Unknown asset symbol',
         )
     symbol = asset['symbol']
+    price = _dollar_price(request)
 
     existing = (
         db.table('portfolio')
@@ -111,7 +134,7 @@ def add_asset(db: Client, user_id: str, request: AddAssetRequest) -> AssetRespon
     if existing.data:
         held = existing.data[0]
         quantity = held['quantity'] + request.quantity
-        average = (held['quantity'] * held['purchase_price'] + request.quantity * request.purchase_price) / quantity
+        average = (held['quantity'] * held['purchase_price'] + request.quantity * price) / quantity
         result = db.table('portfolio').update({
             'quantity': quantity,
             'purchase_price': average,
@@ -122,7 +145,7 @@ def add_asset(db: Client, user_id: str, request: AddAssetRequest) -> AssetRespon
             'asset_symbol': symbol,
             'asset_type': asset['type'],
             'quantity': request.quantity,
-            'purchase_price': request.purchase_price,
+            'purchase_price': price,
             'category': asset['category'],
         }).execute()
 

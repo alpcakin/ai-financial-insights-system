@@ -215,6 +215,7 @@ The feed is a stored log: an entry is written when a story arrives and is not re
 <summary><b>Assets and alerts</b></summary>
 
 - Portfolio and watchlist accept only the symbols in the asset catalog (`assets` table). The app loads the list from `GET /assets`, and asset type and category come from the catalog, not from the request. Every catalog asset goes into the analysis prompt with its name.
+- Every price is in US dollars. Yahoo gives prices in the currency of the exchange (`OTP.BD` in forint, London in pence, corn in cents), and `daily_closes` converts each close at the exchange rate of its own day, so live prices, the 30-day line and the weekly report all agree (`currency_service.py`). A purchase can be entered in the asset's currency (`GET /assets/{symbol}/currency`) with its day; the dollar cost is what is stored. When a price or a rate is missing, the holding shows no price and is left out of the totals, its cost included.
 - A user adds a missing asset from the asset browser: `GET /assets/search` searches Yahoo, and `POST /assets` checks the chosen symbol again and adds it to the shared catalog (`asset_search_service.py`). Only stocks, ETFs and crypto paired with USD can be added. A symbol that a catalog asset had before a rename is refused, and another listing of a catalog asset with the same name (Apple in Frankfurt) leads to the catalog asset. Yahoo searches are limited to 30 per 10 minutes per user.
 - With `ASSET_CHECK_INTERVAL_HOURS` set, a daily check confirms each symbol against Yahoo (`asset_check_service.py`). When a symbol moves to another instrument and exactly one instrument of the same type and name is found, the asset moves with its portfolio, watchlist and alert setting rows. Otherwise it is marked `needs_review` and its price alerts stop until it is resolved by hand.
 - Portfolio and watchlist assets are treated the same for news and alerts; only the weekly report is portfolio-only.
@@ -336,7 +337,7 @@ cd mobile && flutter analyze && flutter test
 ## Database migrations
 
 <details>
-<summary><b>All migrations (001-039)</b></summary>
+<summary><b>All migrations (001-040)</b></summary>
 
 | File | Adds |
 |---|---|
@@ -377,6 +378,7 @@ cd mobile && flutter analyze && flutter test
 | `037_purge_ai_call_failures.sql` | `purge_old_data` also deletes `ai_call_failures` rows older than the retention period and reports how many |
 | `038_store_story.sql` | `store_story` stores a story's articles, analyses and topic matches in one transaction; `articles.delivery_pending_since` marks a story until its feed entries and alerts are written, so later cycles finish a delivery that failed (apply before starting the new backend) |
 | `039_followed_filters.sql` | the feed's filter lists everything the user follows, own topics included, in the order followed; `feed_filter_entries` picks the stories of a category, a sector with its categories, or a topic |
+| `040_closes_in_dollars.sql` | deletes the stored closes that were in another currency or in cents, so they are fetched again in dollars (apply after the new backend is running, then restart it) |
 
 </details>
 

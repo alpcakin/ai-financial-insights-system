@@ -18,8 +18,9 @@ from app.services.price_history_service import daily_closes
 
 TTL_SECONDS = 60
 
-#: Enough to find the previous close after a weekend or a holiday.
-_QUOTE_PERIOD = "5d"
+#: Only the last two closes are used, but on a holiday Yahoo answers "5d" with
+#: nothing at all for futures.
+_QUOTE_PERIOD = "1mo"
 
 
 @dataclass(frozen=True)
