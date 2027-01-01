@@ -87,7 +87,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   void _openInterests() {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => const TopicsScreen()));
+    openInterests(context, ref);
   }
 
   String _initials(String? email) {

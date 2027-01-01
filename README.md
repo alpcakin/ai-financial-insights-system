@@ -336,7 +336,7 @@ cd mobile && flutter analyze && flutter test
 ## Database migrations
 
 <details>
-<summary><b>All migrations (001-038)</b></summary>
+<summary><b>All migrations (001-039)</b></summary>
 
 | File | Adds |
 |---|---|
@@ -376,6 +376,7 @@ cd mobile && flutter analyze && flutter test
 | `036_ai_call_metrics.sql` | `article_analyses` gets `prompt_version` and token counts (`input_tokens`, `output_tokens`, `cached_tokens`); `ai_call_failures` logs failed analysis calls without their error text (apply before starting the new backend) |
 | `037_purge_ai_call_failures.sql` | `purge_old_data` also deletes `ai_call_failures` rows older than the retention period and reports how many |
 | `038_store_story.sql` | `store_story` stores a story's articles, analyses and topic matches in one transaction; `articles.delivery_pending_since` marks a story until its feed entries and alerts are written, so later cycles finish a delivery that failed (apply before starting the new backend) |
+| `039_followed_filters.sql` | the feed's filter lists everything the user follows, own topics included, in the order followed; `feed_filter_entries` picks the stories of a category, a sector with its categories, or a topic |
 
 </details>
 

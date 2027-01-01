@@ -7,25 +7,30 @@ class Sparkline extends StatelessWidget {
   final double width;
   final double height;
 
+  /// Shades the area under the line.
+  final bool filled;
+
   const Sparkline({
     super.key,
     required this.values,
     required this.color,
     this.width = 110,
     this.height = 44,
+    this.filled = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(size: Size(width, height), painter: _SparklinePainter(values, color));
+    return CustomPaint(size: Size(width, height), painter: _SparklinePainter(values, color, filled));
   }
 }
 
 class _SparklinePainter extends CustomPainter {
   final List<double> values;
   final Color color;
+  final bool filled;
 
-  _SparklinePainter(this.values, this.color);
+  _SparklinePainter(this.values, this.color, this.filled);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -44,6 +49,14 @@ class _SparklinePainter extends CustomPainter {
       i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
     }
 
+    if (filled) {
+      final area = Path.from(path)
+        ..lineTo(size.width, size.height)
+        ..lineTo(0, size.height)
+        ..close();
+      canvas.drawPath(area, Paint()..color = color.withValues(alpha: 0.08));
+    }
+
     canvas.drawPath(
       path,
       Paint()
@@ -56,5 +69,5 @@ class _SparklinePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SparklinePainter old) => old.values != values || old.color != color;
+  bool shouldRepaint(_SparklinePainter old) => old.values != values || old.color != color || old.filled != filled;
 }

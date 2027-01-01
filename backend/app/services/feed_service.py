@@ -279,8 +279,9 @@ def _attach_sources(db: Client, articles: list[dict]) -> None:
 
 
 def _category_page(db: Client, user_id: str, category: str, limit: int, offset: int) -> tuple[list[dict], int]:
-    """One page of the user's feed entries in a category, newest first, and the total.
-    The database picks the entries (migration 032), by the rule _attach_topics shows."""
+    """One page of the user's feed entries in a category or one of their topics, newest
+    first, and the total. The database picks the entries (migration 039); a sector
+    includes its categories."""
     picked = db.rpc("feed_category_page", {
         "p_user_id": user_id,
         "p_category": category,
@@ -316,10 +317,10 @@ def get_feed(
     offset: int,
     category: str | None,
 ) -> dict:
-    """A page of the user's feed, newest first, optionally in one category. The first
-    page also lists every category in the feed, followed ones first, so the app's
-    filter shows the same choices whichever one is selected, and counts the unread
-    entries of the view."""
+    """A page of the user's feed, newest first, optionally in one category or topic. The
+    first page also lists what the user follows and the other categories in the feed,
+    so the app's filter shows the same choices whichever one is selected, and counts
+    the unread entries of the view."""
     if category:
         page, total = _category_page(db, user_id, category, limit, offset)
     else:

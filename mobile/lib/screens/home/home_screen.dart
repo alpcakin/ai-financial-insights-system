@@ -12,12 +12,14 @@ import '../../providers/alert_provider.dart';
 import '../../providers/alert_settings_provider.dart';
 import '../../providers/asset_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/news_provider.dart';
 import '../../providers/portfolio_provider.dart';
 import '../../providers/watchlist_provider.dart';
 import '../../widgets/sparkline.dart';
 import '../alerts/alert_card.dart';
 import '../alerts/alerts_screen.dart';
 import '../news/asset_news_screen.dart';
+import '../topics/topics_screen.dart';
 import 'asset_browser_modal.dart';
 import 'today_card.dart';
 
@@ -31,7 +33,10 @@ const _red = Color(0xFFEF4444);
 /// important happened to their assets, and the assets themselves. Every row
 /// shows two numbers; the rest is one tap away on the asset's page.
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({super.key});
+  /// Switches to the News tab.
+  final VoidCallback? onOpenNews;
+
+  const HomeScreen({super.key, this.onOpenNews});
 
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
@@ -58,7 +63,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ref.read(watchlistProvider.notifier).load(token),
       ref.read(alertProvider.notifier).load(token),
       ref.read(alertSettingsProvider.notifier).load(token),
+      ref.read(newsProvider.notifier).refresh(token),
     ]);
+  }
+
+  void _openCategory(String category) {
+    final token = ref.read(authProvider).token ?? '';
+    ref.read(newsProvider.notifier).setCategory(token, category);
+    widget.onOpenNews?.call();
   }
 
   /// One add button for both lists: the user first says what the asset is to them.
@@ -270,6 +282,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.only(top: 4, bottom: 24),
           children: [
+            _NewsSearchBar(onTap: () => searchAssetNews(context)),
             if (loading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 80),
@@ -280,6 +293,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             else ...[
               if (hasHoldings) _Summary(state: portfolio),
               TodayCard(alerts: today),
+              _Interests(onOpen: _openCategory, onEdit: () => openInterests(context, ref)),
               if (hasHoldings) ...[
                 _SectionTitle(title: 'Holdings', count: portfolio.assets.length),
                 _Group(
@@ -339,8 +353,49 @@ String _typeLabel(String type) {
   }
 }
 
-/// What the portfolio is worth, with today's move first and the all-time result
-/// beneath it, quieter. Its last 30 days are a bare line beside it.
+/// Opens the asset search. Looks like a field so its purpose is readable, unlike an icon.
+class _NewsSearchBar extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _NewsSearchBar({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              children: [
+                const Icon(Icons.search_rounded, size: 20, color: _muted),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Search news about an asset',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 14, color: _muted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the portfolio is worth and its last 30 days, with today's move and the
+/// all-time result side by side beneath them.
 class _Summary extends ConsumerWidget {
   final PortfolioState state;
 
@@ -349,69 +404,189 @@ class _Summary extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final daily = state.totalDailyChange;
-    final dailyColor = daily >= 0 ? _green : _red;
-    final pnl = state.totalPnl;
-    final pnlPct = state.totalPnlPct;
     final history = ref.watch(portfolioHistoryProvider).valueOrNull ?? const <double>[];
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-      child: Row(
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Portfolio value', style: GoogleFonts.inter(fontSize: 13, color: _muted)),
-                const SizedBox(height: 2),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    formatAmount(state.totalValue),
-                    style: GoogleFonts.inter(fontSize: 34, fontWeight: FontWeight.w700, color: _ink, letterSpacing: -1),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Icon(
-                      daily >= 0 ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
-                      size: 16,
-                      color: dailyColor,
-                    ),
-                    const SizedBox(width: 2),
-                    Flexible(
-                      child: Text(
-                        '${formatAmount(daily.abs())} (${state.totalDailyChangePct.abs().toStringAsFixed(2)}%) today',
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, color: dailyColor),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${formatAmount(pnl, signed: true)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toStringAsFixed(2)}%) all time',
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.inter(fontSize: 13, color: _muted),
-                ),
-              ],
+          Row(
+            children: [
+              Expanded(child: Text('Portfolio value', style: GoogleFonts.inter(fontSize: 13, color: _muted))),
+              if (history.length >= 2) Text('30 days', style: GoogleFonts.inter(fontSize: 12, color: _muted)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              formatAmount(state.totalValue),
+              style: GoogleFonts.inter(fontSize: 34, fontWeight: FontWeight.w700, color: _ink, letterSpacing: -1),
             ),
           ),
           if (history.length >= 2) ...[
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Sparkline(values: history, color: history.last >= history.first ? _green : _red),
-                const SizedBox(height: 4),
-                Text('30 days', style: GoogleFonts.inter(fontSize: 11, color: _faint)),
-              ],
+            const SizedBox(height: 8),
+            Sparkline(
+              values: history,
+              color: history.last >= history.first ? _green : _red,
+              width: double.infinity,
+              height: 56,
+              filled: true,
             ),
           ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _ChangeTile(
+                  label: 'Today',
+                  amount: daily,
+                  pct: state.totalDailyChangePct,
+                  color: daily >= 0 ? const Color(0xFF047857) : const Color(0xFFB91C1C),
+                  background: daily >= 0 ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _ChangeTile(
+                  label: 'All time',
+                  amount: state.totalPnl,
+                  pct: state.totalPnlPct,
+                  color: _ink,
+                  background: const Color(0xFFF1F5F9),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _ChangeTile extends StatelessWidget {
+  final String label;
+  final double amount;
+  final double pct;
+  final Color color;
+  final Color background;
+
+  const _ChangeTile({
+    required this.label,
+    required this.amount,
+    required this.pct,
+    required this.color,
+    required this.background,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: GoogleFonts.inter(fontSize: 12, color: _muted)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              formatAmount(amount, signed: true),
+              style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700, color: color),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${pct >= 0 ? '▲' : '▼'} ${pct.abs().toStringAsFixed(2)}%',
+            style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Every category and own topic the user follows, in the order they were followed,
+/// each opening News filtered by it.
+class _Interests extends ConsumerWidget {
+  final void Function(String category) onOpen;
+  final VoidCallback onEdit;
+
+  const _Interests({required this.onOpen, required this.onEdit});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final news = ref.watch(newsProvider);
+    final followed = news.categories.where((c) => c.followed).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Your interests',
+                  style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700, color: _ink),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: onEdit,
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                label: Text('Edit', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
+                style: TextButton.styleFrom(foregroundColor: const Color(0xFF1D4ED8)),
+              ),
+            ],
+          ),
+        ),
+        if (followed.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                for (final (i, category) in followed.indexed) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Material(
+                    color: Colors.white,
+                    shape: const StadiumBorder(side: BorderSide(color: Color(0xFFCBD5E1))),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onOpen(category.name),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        child: Text(
+                          category.name,
+                          style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: _ink),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          )
+        // Until the list has loaded, nothing is said about what is followed.
+        else if (!news.isLoading && news.error == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text(
+              'Follow categories or write your own topics to get their news.',
+              style: GoogleFonts.inter(fontSize: 13, color: _muted),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -28,6 +28,16 @@ void openAssetPage(BuildContext context, WidgetRef ref, String symbol) {
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssetNewsScreen(asset: asset)));
 }
 
+/// Lets the user pick any asset, then opens its page.
+Future<void> searchAssetNews(BuildContext context) async {
+  final asset = await showDialog<AssetInfo>(
+    context: context,
+    builder: (_) => const AssetBrowserModal(),
+  );
+  if (asset == null || !context.mounted) return;
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssetNewsScreen(asset: asset)));
+}
+
 /// One asset: its price, the user's holding or watch and its price alert, then
 /// its recent stored news. The feed is not involved: nothing shown here is
 /// written to it, and adding the asset only affects news that comes later.

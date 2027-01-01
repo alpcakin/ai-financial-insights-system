@@ -49,7 +49,7 @@ class FeedResponse(BaseModel):
     total: int
     offset: int
     limit: int
-    # Every category in the user's feed, followed ones first; on the feed's first page only.
+    # What the user follows, in the order followed, then the other categories in the feed; first page only.
     categories: list[FeedCategory] | None = None
     # Unread entries in the whole view (the feed or the chosen category); first page only.
     unread: int | None = None

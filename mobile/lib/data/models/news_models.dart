@@ -192,7 +192,7 @@ class FeedResponse {
   final int offset;
   final int limit;
 
-  /// Every category in the feed, followed ones first. Only the first page has it.
+  /// Everything the user follows, then the other categories in the feed. Only the first page has it.
   final List<FeedCategory>? categories;
 
   /// Unread stories in the whole view, not just this page. Only the first page has it.

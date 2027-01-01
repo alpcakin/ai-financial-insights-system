@@ -36,11 +36,11 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: const [
-          HomeScreen(),
-          NewsFeedScreen(),
-          ReportsScreen(),
-          ProfileScreen(),
+        children: [
+          HomeScreen(onOpenNews: () => setState(() => _currentIndex = 1)),
+          const NewsFeedScreen(),
+          const ReportsScreen(),
+          const ProfileScreen(),
         ],
       ),
       bottomNavigationBar: Container(

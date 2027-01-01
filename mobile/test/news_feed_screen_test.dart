@@ -51,6 +51,7 @@ class _FeedNews extends NewsRepository {
       categories: offset == 0
           ? const [
               FeedCategory(name: 'Energy', followed: true),
+              FeedCategory(name: 'Quantum computing', followed: true),
               FeedCategory(name: 'Banking', followed: false),
               FeedCategory(name: 'Crypto', followed: false),
             ]
@@ -142,6 +143,17 @@ void main() {
     expect(find.widgetWithText(ActionChip, 'NVDA'), findsOneWidget);
   });
 
+  testWidgets('a followed topic without stories says so instead of the empty feed text', (tester) async {
+    final news = await _pump(tester);
+    await tester.tap(find.text('Quantum computing'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(news.requested.last, 'Quantum computing');
+    expect(find.text('No news about Quantum computing yet'), findsOneWidget);
+    expect(find.text('No articles yet'), findsNothing);
+  });
+
   testWidgets('the badge counts the unread stories of the whole view, not the loaded page', (tester) async {
     await _pump(tester);
     expect(find.text('42 new'), findsOneWidget);
@@ -217,6 +229,6 @@ void main() {
   testWidgets('followed categories come first and are marked', (tester) async {
     await _pump(tester);
     expect(_left(tester, 'Energy'), lessThan(_left(tester, 'Banking')));
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsNWidgets(2));
   });
 }

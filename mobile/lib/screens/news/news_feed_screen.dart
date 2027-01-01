@@ -2,13 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../data/models/asset_catalog.dart';
 import '../../data/models/news_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/news_provider.dart';
 import '../../providers/portfolio_provider.dart';
 import '../../providers/watchlist_provider.dart';
-import '../home/asset_browser_modal.dart';
 import '../topics/topics_screen.dart';
 import 'article_widgets.dart';
 import 'asset_news_screen.dart';
@@ -43,18 +41,6 @@ class _NewsFeedScreenState extends ConsumerState<NewsFeedScreen> {
     if (_scroll.position.extentAfter < 400) {
       ref.read(newsProvider.notifier).loadMore(ref.read(authProvider).token ?? '');
     }
-  }
-
-  Future<void> _searchAsset() async {
-    final asset = await showDialog<AssetInfo>(
-      context: context,
-      builder: (_) => const AssetBrowserModal(),
-    );
-    if (asset == null || !mounted) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => AssetNewsScreen(asset: asset)),
-    );
   }
 
   Future<void> _refresh() async {
@@ -118,15 +104,12 @@ class _NewsFeedScreenState extends ConsumerState<NewsFeedScreen> {
           IconButton(
             icon: const Icon(Icons.search_rounded, size: 22),
             tooltip: 'Search news by asset',
-            onPressed: _searchAsset,
+            onPressed: () => searchAssetNews(context),
           ),
           IconButton(
             icon: const Icon(Icons.interests_rounded, size: 20),
             tooltip: 'Interests: categories and your own topics',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const TopicsScreen()),
-            ),
+            onPressed: () => openInterests(context, ref),
           ),
         ],
       ),
@@ -167,7 +150,9 @@ class _NewsFeedScreenState extends ConsumerState<NewsFeedScreen> {
                           children: [
                             state.error != null
                                 ? _LoadError(message: state.error!, onRetry: _refresh)
-                                : const _EmptyFeed(),
+                                : selected == null || selected.isEmpty
+                                    ? const _EmptyFeed()
+                                    : _EmptyFilter(name: selected),
                           ],
                         )
                       : ListView.builder(
@@ -255,6 +240,36 @@ class _EmptyFeed extends ConsumerWidget {
   }
 }
 
+class _EmptyFilter extends StatelessWidget {
+  final String name;
+
+  const _EmptyFilter({required this.name});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 80, horizontal: 32),
+      child: Column(
+        children: [
+          const Icon(Icons.article_outlined, size: 48, color: Color(0xFFCBD5E1)),
+          const SizedBox(height: 12),
+          Text(
+            'No news about $name yet',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'New stories about it show up here as they arrive.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF94A3B8), height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _LoadError extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;
@@ -291,7 +306,7 @@ class _CategoryPill extends StatelessWidget {
   final String label;
   final bool selected;
 
-  /// A category the user follows, marked as on the Interests screen.
+  /// A category or topic the user follows, marked as on the Interests screen.
   final bool followed;
   final VoidCallback onTap;
 

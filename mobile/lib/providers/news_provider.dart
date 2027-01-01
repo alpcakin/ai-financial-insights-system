@@ -8,7 +8,8 @@ final newsRepositoryProvider = Provider<NewsRepository>((_) => NewsRepository())
 class NewsState {
   final List<FeedArticle> articles;
 
-  /// Every category in the feed, followed ones first; the filter's choices.
+  /// The filter's choices: everything the user follows, in the order followed,
+  /// then the other categories in the feed.
   final List<FeedCategory> categories;
 
   /// Unread stories in the whole view, counted by the server, not just the loaded ones.

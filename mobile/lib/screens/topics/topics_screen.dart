@@ -7,7 +7,16 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../data/models/topic_models.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/news_provider.dart';
 import '../../providers/topic_provider.dart';
+
+/// Opens the Interests screen. The feed's filters list what the user follows, so
+/// the feed is read again afterwards.
+Future<void> openInterests(BuildContext context, WidgetRef ref) async {
+  await Navigator.push(context, MaterialPageRoute(builder: (_) => const TopicsScreen()));
+  if (!context.mounted) return;
+  await ref.read(newsProvider.notifier).refresh(ref.read(authProvider).token ?? '');
+}
 
 class TopicsScreen extends ConsumerStatefulWidget {
   const TopicsScreen({super.key});
