@@ -329,7 +329,7 @@ class _PortfolioSummaryState extends ConsumerState<PortfolioSummary> {
         );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(pageMargin, 24, pageMargin, 0),
+      padding: const EdgeInsets.fromLTRB(pageMargin, 18, pageMargin, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -340,11 +340,14 @@ class _PortfolioSummaryState extends ConsumerState<PortfolioSummary> {
           const SizedBox(height: 2),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(formatAmount(picked?.value ?? state.totalValue), style: context.text.displaySmall),
+            child: Text(
+              formatAmount(picked?.value ?? state.totalValue),
+              style: context.text.displaySmall?.copyWith(fontSize: 30),
+            ),
           ),
-          const SizedBox(height: 6),
-          change(state.totalDailyChange, state.totalDailyChangePct, 'today'),
           const SizedBox(height: 4),
+          change(state.totalDailyChange, state.totalDailyChangePct, 'today'),
+          const SizedBox(height: 2),
           change(state.totalPnl, state.totalPnlPct, 'since you bought'),
           if (state.unpriced > 0) ...[
             const SizedBox(height: 4),
@@ -356,7 +359,7 @@ class _PortfolioSummaryState extends ConsumerState<PortfolioSummary> {
             ),
           ],
           if (history.length >= 2) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
             ValueChart(points: history, onPick: (point) => setState(() => _picked = point)),
           ],
         ],
@@ -365,8 +368,6 @@ class _PortfolioSummaryState extends ConsumerState<PortfolioSummary> {
   }
 }
 
-/// Every category and own topic the user follows, in the order they were followed,
-/// each opening News filtered by it.
 /// The held and watched assets with important news today, the strongest first. Each one
 /// opens its page, where the stories are.
 class _ImpactedAssets extends ConsumerWidget {
@@ -376,7 +377,7 @@ class _ImpactedAssets extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
-        padding: const EdgeInsets.fromLTRB(pageMargin, 24, pageMargin, 0),
+        padding: const EdgeInsets.fromLTRB(pageMargin, 18, pageMargin, 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -438,6 +439,8 @@ class _ImpactedAsset extends StatelessWidget {
       );
 }
 
+/// Every category and own topic the user follows, in the order they were followed,
+/// each opening News filtered by it.
 class _Interests extends ConsumerWidget {
   final void Function(String category) onOpen;
   final VoidCallback onEdit;
@@ -500,7 +503,7 @@ class _Removable extends StatelessWidget {
 }
 
 /// One asset: who it is on the left, what it is worth and how it moved today on the
-/// right. The bars mark important news about it today.
+/// right.
 class _AssetRow extends StatelessWidget {
   final String symbol;
   final String subtitle;

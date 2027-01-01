@@ -59,14 +59,14 @@ class _ValueChartState extends State<ValueChart> {
                 onHorizontalDragEnd: (_) => _clear(),
                 onHorizontalDragCancel: _clear,
                 child: CustomPaint(
-                  size: Size(box.maxWidth, 104),
+                  size: Size(box.maxWidth, 64),
                   painter: _ChartPainter([for (final p in points) p.value], _picked, c.accent, c.rule, c.paper),
                 ),
               ),
             ),
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -111,7 +111,7 @@ class _ChartPainter extends CustomPainter {
       Paint()
         ..color = line
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5
+        ..strokeWidth = 2
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
