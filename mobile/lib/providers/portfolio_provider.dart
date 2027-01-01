@@ -50,12 +50,18 @@ class PortfolioState {
         error: error,
       );
 
-  /// The holdings after a change, with the totals worked out as the server does.
+  /// How many holdings are left out of the totals because they have no price.
+  int get unpriced => assets.where((a) => a.currentValue == null).length;
+
+  /// The holdings after a change, with the totals worked out as the server does:
+  /// a holding without a price counts in neither the value nor the cost.
   PortfolioState withAssets(List<PortfolioAsset> assets) {
     var value = 0.0, cost = 0.0, change = 0.0, previous = 0.0;
     for (final a in assets) {
-      value += a.currentValue ?? 0;
-      cost += a.purchasePrice * a.quantity;
+      if (a.currentValue != null) {
+        value += a.currentValue!;
+        cost += a.purchasePrice * a.quantity;
+      }
       if (a.dailyChange != null && a.currentPrice != null) {
         change += a.dailyChange! * a.quantity;
         previous += (a.currentPrice! - a.dailyChange!) * a.quantity;
@@ -102,6 +108,8 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
     required String symbol,
     required double quantity,
     required double purchasePrice,
+    String currency = 'USD',
+    DateTime? purchaseDate,
   }) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
@@ -110,6 +118,8 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
         symbol: symbol,
         quantity: quantity,
         purchasePrice: purchasePrice,
+        currency: currency,
+        purchaseDate: purchaseDate,
       );
       // A second purchase comes back as the same holding, now at the average cost.
       final held = state.assets.any((a) => a.id == asset.id);

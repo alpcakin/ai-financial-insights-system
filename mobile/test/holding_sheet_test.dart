@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:financial_insights/data/models/asset_catalog.dart';
 import 'package:financial_insights/data/models/portfolio_models.dart';
 import 'package:financial_insights/data/repositories/portfolio_repository.dart';
+import 'package:financial_insights/providers/asset_provider.dart';
 import 'package:financial_insights/providers/portfolio_provider.dart';
 import 'package:financial_insights/screens/home/holding_sheet.dart';
 import 'package:flutter/material.dart';
@@ -10,20 +13,33 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Portfolio extends PortfolioNotifier {
   final added = <(String, double, double)>[];
+  final paidIn = <(String, DateTime?)>[];
 
   _Portfolio(List<PortfolioAsset> assets) : super(PortfolioRepository()) {
     state = PortfolioState(assets: assets);
   }
 
   @override
-  Future<void> add(String token, {required String symbol, required double quantity, required double purchasePrice}) async =>
-      added.add((symbol, quantity, purchasePrice));
+  Future<void> add(
+    String token, {
+    required String symbol,
+    required double quantity,
+    required double purchasePrice,
+    String currency = 'USD',
+    DateTime? purchaseDate,
+  }) async {
+    added.add((symbol, quantity, purchasePrice));
+    paidIn.add((currency, purchaseDate));
+  }
 }
 
-Future<_Portfolio> _pump(WidgetTester tester, {List<PortfolioAsset> assets = const []}) async {
+Future<_Portfolio> _pump(WidgetTester tester, {List<PortfolioAsset> assets = const [], Future<String> Function()? currency}) async {
   final portfolio = _Portfolio(assets);
   await tester.pumpWidget(ProviderScope(
-    overrides: [portfolioProvider.overrideWith((ref) => portfolio)],
+    overrides: [
+      portfolioProvider.overrideWith((ref) => portfolio),
+      assetCurrencyProvider.overrideWith((ref, symbol) => currency == null ? Future.value('USD') : currency()),
+    ],
     child: MaterialApp(
       home: Scaffold(
         body: HoldingSheet.add(asset: const AssetInfo(symbol: 'AAPL', name: 'Apple Inc.', type: 'stock')),
@@ -49,6 +65,41 @@ void main() {
     await tester.tap(find.text('Add to portfolio'));
     await tester.pump();
     expect(portfolio.added, [('AAPL', 1.5, 200.5)]);
+  });
+
+  testWidgets('a foreign price is entered in its own currency with the day of the purchase', (tester) async {
+    final portfolio = await _pump(tester, currency: () async => 'HUF');
+    await tester.enterText(quantity, '2');
+    await tester.enterText(price, '39000');
+    await tester.pump();
+    expect(find.text('Price paid per unit, in HUF'), findsOneWidget);
+    expect(find.text('Day of the purchase'), findsOneWidget);
+    expect(find.text('78,000 HUF'), findsOneWidget);
+    await tester.tap(find.text('Add to portfolio'));
+    await tester.pump();
+    final (currency, day) = portfolio.paidIn.single;
+    expect(currency, 'HUF');
+    expect(DateUtils.isSameDay(day, DateTime.now()), isTrue);
+  });
+
+  testWidgets('a dollar price sends no day, and an unknown currency is entered in dollars', (tester) async {
+    final portfolio = await _pump(tester, currency: () async => throw 'offline');
+    expect(find.text('Price paid per unit, in dollars'), findsOneWidget);
+    expect(find.text('Day of the purchase'), findsNothing);
+    await tester.enterText(quantity, '2');
+    await tester.enterText(price, '10');
+    await tester.tap(find.text('Add to portfolio'));
+    await tester.pump();
+    expect(portfolio.paidIn, [('USD', null)]);
+  });
+
+  testWidgets('nothing is saved before the currency is known', (tester) async {
+    final portfolio = await _pump(tester, currency: () => Completer<String>().future);
+    await tester.enterText(quantity, '2');
+    await tester.enterText(price, '10');
+    await tester.tap(find.byType(FilledButton));
+    await tester.pump();
+    expect(portfolio.added, isEmpty);
   });
 
   testWidgets('a missing price is named, and the error goes away once it is typed', (tester) async {
