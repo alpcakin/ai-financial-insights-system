@@ -5,6 +5,7 @@ import '../../core/format.dart';
 import '../../core/money.dart';
 import '../../core/severity.dart';
 import '../../core/theme.dart';
+import '../../data/models/alert_models.dart';
 import '../../data/models/asset_catalog.dart';
 import '../../data/models/portfolio_models.dart';
 import '../../data/models/watchlist_models.dart';
@@ -25,12 +26,22 @@ import '../news/asset_news_screen.dart';
 import '../topics/topics_screen.dart';
 import 'asset_picker.dart';
 import 'holding_sheet.dart';
-import 'today_section.dart';
 import 'welcome.dart';
 
-/// The user's day at a glance: what their portfolio is worth, what moves their
-/// assets today, and the assets themselves. Every row shows two numbers; the rest
-/// is one tap away on the asset's page.
+/// High-impact news about the user's assets in the last 24 hours. These are the
+/// impact alerts, so Home follows the rule they were measured with and makes no
+/// AI call of its own.
+List<AlertItem> todayImpactAlerts(List<AlertItem> alerts) {
+  final since = DateTime.now().subtract(const Duration(hours: 24));
+  return alerts
+      .where((a) => a.alertType == 'impact' && (DateTime.tryParse(a.createdAt)?.isAfter(since) ?? false))
+      .toList()
+    ..sort((a, b) => (b.severity ?? 0).compareTo(a.severity ?? 0));
+}
+
+/// What the user's portfolio is worth and the assets themselves. Every row shows two
+/// numbers and the level of today's important news; the stories are on the asset's
+/// page and in News.
 class HomeScreen extends ConsumerStatefulWidget {
   final ScrollController? scroll;
 
@@ -129,7 +140,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } else {
       content = [
         if (hasHoldings) PortfolioSummary(state: portfolio),
-        TodaySection(alerts: today),
         SectionHeader('Holdings', action: _AddButton(tooltip: 'Add a holding', onPressed: _addHolding)),
         if (!hasHoldings && portfolio.error != null)
           _NotLoaded('Your holdings did not load.', onRetry: _refresh)

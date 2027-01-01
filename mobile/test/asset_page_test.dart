@@ -10,7 +10,7 @@ import 'package:financial_insights/providers/alert_settings_provider.dart';
 import 'package:financial_insights/providers/news_provider.dart';
 import 'package:financial_insights/providers/portfolio_provider.dart';
 import 'package:financial_insights/providers/watchlist_provider.dart';
-import 'package:financial_insights/screens/home/today_section.dart';
+import 'package:financial_insights/screens/home/home_screen.dart';
 import 'package:financial_insights/screens/news/article_widgets.dart';
 import 'package:financial_insights/screens/news/asset_news_screen.dart';
 import 'package:flutter/material.dart';
@@ -130,7 +130,7 @@ void main() {
     });
   });
 
-  group('Today section', () {
+  group('Today\'s important news', () {
     test('keeps only the impact alerts of the last 24 hours', () {
       final alerts = [
         _alert('a1', 'impact', articleId: 's1', message: 'NVDA: export limits widen'),
@@ -138,22 +138,6 @@ void main() {
         _alert('a3', 'volatility', message: 'NVDA moved down 6.0% since the previous close'),
       ];
       expect(todayImpactAlerts(alerts).map((a) => a.id), ['a1']);
-    });
-
-    testWidgets('shows the three strongest stories and leads to the rest', (tester) async {
-      final alerts = [
-        for (var i = 1; i <= 4; i++) _alert('a$i', 'impact', articleId: 's$i', message: 'NVDA: story $i'),
-      ];
-      await _pump(tester, Scaffold(body: ListView(children: [TodaySection(alerts: alerts)])), []);
-      expect(find.text('Story 1'), findsOneWidget);
-      expect(find.text('Story 3'), findsOneWidget);
-      expect(find.text('Story 4'), findsNothing);
-      expect(find.text('All 4'), findsOneWidget);
-    });
-
-    testWidgets('says so when nothing important happened', (tester) async {
-      await _pump(tester, const Scaffold(body: TodaySection(alerts: [])), []);
-      expect(find.text('No high-impact news about your assets in the last 24 hours.'), findsOneWidget);
     });
   });
 

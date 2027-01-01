@@ -175,7 +175,7 @@ Future<void> _pump(WidgetTester tester, List<Override> overrides, {List<double> 
 void main() {
   setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  testWidgets('Home leads with the portfolio value and today\'s important news', (tester) async {
+  testWidgets('Home leads with the portfolio value and leaves the stories to News', (tester) async {
     await _pump(tester, [
       portfolioProvider.overrideWith((ref) => _Portfolio()),
       watchlistProvider.overrideWith((ref) => _Watchlist()),
@@ -185,8 +185,7 @@ void main() {
     expect(find.text('\$2,085.50'), findsOneWidget);
     expect(find.textContaining('+\$2.20 (+0.11%)  today', findRichText: true), findsOneWidget);
     expect(find.textContaining('+\$125.50 (+6.40%)  since you bought', findRichText: true), findsOneWidget);
-    expect(find.text('Moving your assets today'), findsOneWidget);
-    expect(find.byType(AlertRow), findsNWidgets(3));
+    expect(find.byType(AlertRow), findsNothing);
     expect(find.byType(ValueChart), findsOneWidget);
   });
 
@@ -213,9 +212,8 @@ void main() {
     expect(find.text('\$1,200.00'), findsOneWidget);
     expect(find.text('\$118.40'), findsOneWidget);
     expect(find.text('−0.80%'), findsOneWidget);
-    // NVDA, DAL and XOM have news today: once in the section and once on their rows.
-    // The brand mark is drawn with the same bars.
-    expect(find.byType(ImpactBars), findsNWidgets(7));
+    // NVDA, DAL and XOM have news today. The brand mark is drawn with the same bars.
+    expect(find.byType(ImpactBars), findsNWidgets(4));
   });
 
   testWidgets('a new user is asked to add an asset', (tester) async {
