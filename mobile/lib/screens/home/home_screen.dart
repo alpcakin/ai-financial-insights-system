@@ -344,6 +344,15 @@ class _PortfolioSummaryState extends ConsumerState<PortfolioSummary> {
           change(state.totalDailyChange, state.totalDailyChangePct, 'today'),
           const SizedBox(height: 4),
           change(state.totalPnl, state.totalPnlPct, 'since you bought'),
+          if (state.unpriced > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              state.unpriced == 1
+                  ? '1 holding has no price right now and is not counted'
+                  : '${state.unpriced} holdings have no price right now and are not counted',
+              style: context.text.bodySmall,
+            ),
+          ],
           if (history.length >= 2) ...[
             const SizedBox(height: 16),
             ValueChart(points: history, onPick: (point) => setState(() => _picked = point)),

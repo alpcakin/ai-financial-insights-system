@@ -63,11 +63,15 @@ class PortfolioRepository {
     throw PortfolioException(body['detail'] as String? ?? 'Failed to load the portfolio history');
   }
 
+  /// A price in another [currency] needs its [purchaseDate]: the server stores it
+  /// in dollars at the rate of that day.
   Future<PortfolioAsset> addAsset(
     String token, {
     required String symbol,
     required double quantity,
     required double purchasePrice,
+    String currency = 'USD',
+    DateTime? purchaseDate,
   }) async {
     final response = await http
         .post(
@@ -77,6 +81,8 @@ class PortfolioRepository {
             'asset_symbol': symbol,
             'quantity': quantity,
             'purchase_price': purchasePrice,
+            'currency': currency,
+            if (purchaseDate != null) 'purchase_date': purchaseDate.toIso8601String().substring(0, 10),
           }),
         )
         .timeout(_timeout);

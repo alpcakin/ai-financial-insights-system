@@ -20,6 +20,8 @@ class _Merging extends PortfolioRepository {
     required String symbol,
     required double quantity,
     required double purchasePrice,
+    String currency = 'USD',
+    DateTime? purchaseDate,
   }) async =>
       _nvda(30, 170);
 }
@@ -55,6 +57,12 @@ void main() {
     expect(both.totalPnlPct, 12);
     expect(both.totalDailyChange, 15);
     expect(both.totalDailyChangePct, closeTo(15 / 1385 * 100, 1e-9));
+
+    final unpriced = both.withAssets([...both.assets, holding('C', 1, 900, null, null)]);
+    expect(unpriced.unpriced, 1);
+    expect(unpriced.totalValue, 1400);
+    expect(unpriced.totalPnl, 150);
+    expect(unpriced.totalPnlPct, 12);
 
     final none = both.withAssets(const []);
     expect(none.totalValue, 0);
