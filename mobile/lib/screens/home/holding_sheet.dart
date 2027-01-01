@@ -170,6 +170,7 @@ class _HoldingSheetState extends ConsumerState<HoldingSheet> {
               child: InputDecorator(
                 decoration: const InputDecoration(
                   labelText: 'Day of the purchase',
+                  suffixIcon: Icon(Icons.calendar_today_outlined, size: 20),
                   helperText: 'The price is kept in dollars at the exchange rate of this day.',
                   helperMaxLines: 2,
                 ),
