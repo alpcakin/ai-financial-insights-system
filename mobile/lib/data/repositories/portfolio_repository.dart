@@ -44,7 +44,7 @@ class PortfolioRepository {
   }
 
   /// The portfolio's value at each daily close of the last [days] days, oldest first.
-  Future<List<double>> getHistory(String token, {int days = 30}) async {
+  Future<List<PortfolioPoint>> getHistory(String token, {int days = 30}) async {
     final response = await http
         .get(
           Uri.parse('${AppConstants.baseUrl}/portfolio/history').replace(queryParameters: {'days': '$days'}),
@@ -56,7 +56,7 @@ class PortfolioRepository {
 
     if (response.statusCode == 200) {
       return (body['points'] as List<dynamic>)
-          .map((p) => ((p as Map<String, dynamic>)['value'] as num).toDouble())
+          .map((p) => PortfolioPoint.fromJson(p as Map<String, dynamic>))
           .toList();
     }
 

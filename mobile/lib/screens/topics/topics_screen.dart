@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/theme.dart';
 import '../../data/models/topic_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/news_provider.dart';
 import '../../providers/topic_provider.dart';
+import '../../widgets/layout.dart';
 
 /// Opens the Interests screen. The feed's filters list what the user follows, so
 /// the feed is read again afterwards.
@@ -31,11 +32,10 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final token = ref.read(authProvider).token ?? '';
-      ref.read(topicProvider.notifier).load(token);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
+
+  Future<void> _load() => ref.read(topicProvider.notifier).load(ref.read(authProvider).token ?? '');
 
   void _toggle(TopicCategory category) {
     final token = ref.read(authProvider).token ?? '';
@@ -51,126 +51,51 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
     final state = ref.watch(topicProvider);
     final count = state.followedCount;
 
-    ref.listen(topicProvider, (_, next) {
-      if (next.error != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(next.error!),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
-      }
+    ref.listen(topicProvider.select((s) => s.error), (_, error) {
+      if (error != null && ref.read(topicProvider).groups.isNotEmpty) showMessage(context, error);
     });
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            Flexible(
-              child: Text(
-                'Interests',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: const Color(0xFF0F172A),
-                ),
-              ),
-            ),
-            if (count > 0) ...[
-              const SizedBox(width: 10),
-              Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    '$count following',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
+    final List<Widget> content;
+    if (state.groups.isEmpty) {
+      content = [
+        if (state.error != null)
+          StateMessage.error(title: 'The categories did not load', detail: state.error!, onRetry: _load)
+        else
+          const LoadingRows(),
+      ];
+    } else {
+      content = [
+        SectionHeader(count == 0 ? 'You follow nothing yet' : 'You follow $count'),
+        _Following(
+          items: [
+            for (final g in state.groups) ...[
+              if (g.parent.followed) g.parent,
+              ...g.children.where((c) => c.followed),
             ],
+            ...state.ownTopics,
           ],
+          onRemove: _toggle,
         ),
-      ),
-      body: state.isLoading && state.groups.isEmpty
-          ? const Center(child: CircularProgressIndicator())
-          : state.groups.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.interests_rounded, size: 48, color: Color(0xFFCBD5E1)),
-                      const SizedBox(height: 12),
-                      Text(
-                        'No topics available',
-                        style: GoogleFonts.inter(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF475569),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                  children: [
-                    _FollowingSection(
-                      items: [
-                        for (final g in state.groups) ...[
-                          if (g.parent.followed) g.parent,
-                          ...g.children.where((c) => c.followed),
-                        ],
-                        ...state.ownTopics,
-                      ],
-                      inFlight: state.inFlight,
-                      onToggle: _toggle,
-                    ),
-                    const SizedBox(height: 24),
-                    _OwnTopicsSection(onToggle: _toggle),
-                    const SizedBox(height: 24),
-                    const _SectionLabel('ALL CATEGORIES'),
-                    const SizedBox(height: 10),
-                    for (final group in state.groups)
-                      _SectorTile(
-                        group: group,
-                        expanded: _expanded.contains(group.parent.id),
-                        onExpand: () => _toggleSector(group.parent.id),
-                        inFlight: state.inFlight,
-                        onToggle: _toggle,
-                      ),
-                  ],
-                ),
-    );
-  }
-}
+        _OwnTopicsSection(onToggle: _toggle),
+        const SectionHeader('All categories'),
+        ...ruled([
+          for (final group in state.groups)
+            _Sector(
+              group: group,
+              expanded: _expanded.contains(group.parent.id),
+              onExpand: () => _toggleSector(group.parent.id),
+              onToggle: _toggle,
+            ),
+        ]),
+      ];
+    }
 
-class _SectionLabel extends StatelessWidget {
-  final String text;
-
-  const _SectionLabel(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: GoogleFonts.inter(
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        color: const Color(0xFF94A3B8),
-        letterSpacing: 0.8,
+    return Scaffold(
+      appBar: AppBar(title: const Text('Interests'), titleSpacing: 0),
+      body: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.only(bottom: 32),
+        children: content,
       ),
     );
   }
@@ -178,106 +103,34 @@ class _SectionLabel extends StatelessWidget {
 
 /// Everything the user follows in one place, so it can be checked and
 /// removed without scrolling through the catalog.
-class _FollowingSection extends StatelessWidget {
+class _Following extends StatelessWidget {
   final List<TopicCategory> items;
-  final Set<String> inFlight;
-  final void Function(TopicCategory) onToggle;
+  final void Function(TopicCategory) onRemove;
 
-  const _FollowingSection({
-    required this.items,
-    required this.inFlight,
-    required this.onToggle,
-  });
+  const _Following({required this.items, required this.onRemove});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _SectionLabel('FOLLOWING'),
-          const SizedBox(height: 10),
-          if (items.isEmpty)
-            Text(
-              'Nothing yet. Open a sector below or add your own topic.',
-              style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF64748B)),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+      child: items.isEmpty
+          ? Text(
+              'Add your own topic or open a category below. Stories about what you follow reach your feed, '
+              'next to the news about your assets.',
+              style: context.text.bodyMedium?.copyWith(color: context.colors.muted),
             )
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: items
-                  .map((item) => _FollowedChip(
-                        category: item,
-                        isLoading: inFlight.contains(item.id),
-                        onRemove: () => onToggle(item),
-                      ))
-                  .toList(),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FollowedChip extends StatelessWidget {
-  final TopicCategory category;
-  final bool isLoading;
-  final VoidCallback onRemove;
-
-  const _FollowedChip({
-    required this.category,
-    required this.isLoading,
-    required this.onRemove,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: 'Unfollow ${category.name}',
-      excludeSemantics: true,
-      child: GestureDetector(
-        key: Key('unfollow-${category.id}'),
-        onTap: isLoading ? null : onRemove,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F172A),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  category.name,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.inter(
-                    fontSize: 12,
-                    fontWeight: category.level == 1 ? FontWeight.w700 : FontWeight.w500,
-                    color: Colors.white,
+          : ChipWrap(
+              children: [
+                for (final item in items)
+                  InputChip(
+                    key: Key('unfollow-${item.id}'),
+                    label: Text(item.name),
+                    deleteIcon: const Icon(Icons.close_rounded, size: 18),
+                    deleteButtonTooltipMessage: 'Unfollow ${item.name}',
+                    onDeleted: () => onRemove(item),
                   ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              isLoading
-                  ? const SizedBox(
-                      height: 12,
-                      width: 12,
-                      child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.white),
-                    )
-                  : const Icon(Icons.close_rounded, size: 14, color: Color(0xFFCBD5E1)),
-            ],
-          ),
-        ),
-      ),
+              ],
+            ),
     );
   }
 }
@@ -356,74 +209,40 @@ class _OwnTopicsSectionState extends ConsumerState<_OwnTopicsSection> {
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionLabel('ADD YOUR OWN TOPIC'),
-        const SizedBox(height: 6),
-        Text(
-          'Follow a company, a person or an event. Stories related to it reach your feed. '
-          'Up to 10 topics. Matching categories also show up while you type.',
-          style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B)),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                key: const Key('topic-input'),
-                controller: _controller,
-                onChanged: _onChanged,
-                onSubmitted: (_) => _add(),
-                textInputAction: TextInputAction.done,
-                inputFormatters: [LengthLimitingTextInputFormatter(_maxLength)],
-                style: GoogleFonts.inter(fontSize: 14),
-                decoration: InputDecoration(
-                  hintText: 'e.g. New York elections',
-                  hintStyle: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF94A3B8)),
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
+        const SectionHeader('Add your own topic'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('A company, a person or an event. Up to 10.', style: context.text.bodySmall),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('topic-input'),
+                      controller: _controller,
+                      onChanged: _onChanged,
+                      onSubmitted: (_) => _add(),
+                      textInputAction: TextInputAction.done,
+                      inputFormatters: [LengthLimitingTextInputFormatter(_maxLength)],
+                      decoration: const InputDecoration(hintText: 'New York elections'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SubmitButton(label: 'Add', busy: _adding, onPressed: _add),
+                ],
               ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: _adding ? null : _add,
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF0F172A),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              ),
-              child: _adding
-                  ? const SizedBox(
-                      height: 14,
-                      width: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : Text('Add', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
-            ),
-          ],
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 6),
-          Text(
-            _error!,
-            style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFFDC2626)),
+              if (_error != null) ...[const SizedBox(height: 10), FormError(_error!)],
+            ],
           ),
-        ],
+        ),
         if (_suggestions.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Container(
-            decoration: BoxDecoration(
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(
-              children: _suggestions
-                  .map((topic) => _Suggestion(topic: topic, onTap: () => _pick(topic)))
-                  .toList(),
-            ),
-          ),
+          const SizedBox(height: 8),
+          ...ruled([for (final topic in _suggestions) _Suggestion(topic: topic, onTap: () => _pick(topic))]),
         ],
       ],
     );
@@ -441,23 +260,19 @@ class _Suggestion extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 13),
         child: Row(
           children: [
-            Expanded(
-              child: Text(
-                topic.name,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500, color: const Color(0xFF0F172A)),
-              ),
+            Expanded(child: Text(topic.name, overflow: TextOverflow.ellipsis, style: context.text.labelLarge)),
+            const SizedBox(width: 12),
+            Text(
+              topic.followed
+                  ? 'Following'
+                  : topic.isOwnTopic
+                      ? 'Topic'
+                      : 'Category',
+              style: context.text.labelSmall,
             ),
-            if (topic.followed)
-              const Icon(Icons.check_rounded, size: 16, color: Color(0xFF0F172A))
-            else
-              Text(
-                topic.isOwnTopic ? 'Topic' : 'Category',
-                style: GoogleFonts.inter(fontSize: 11, color: const Color(0xFF94A3B8)),
-              ),
           ],
         ),
       ),
@@ -466,199 +281,85 @@ class _Suggestion extends StatelessWidget {
 }
 
 /// A sector that opens to its categories. Closed by default, so the whole
-/// catalog fits on about one screen; the badge tells what is followed inside.
-class _SectorTile extends StatelessWidget {
+/// catalog fits on about one screen; the line under it tells what is followed inside.
+class _Sector extends StatelessWidget {
   final TopicGroup group;
   final bool expanded;
   final VoidCallback onExpand;
-  final Set<String> inFlight;
   final void Function(TopicCategory) onToggle;
 
-  const _SectorTile({
-    required this.group,
-    required this.expanded,
-    required this.onExpand,
-    required this.inFlight,
-    required this.onToggle,
-  });
+  const _Sector({required this.group, required this.expanded, required this.onExpand, required this.onToggle});
+
+  Widget _chip(TopicCategory category, String label) => FilterChip(
+        label: Text(label),
+        selected: category.followed,
+        onSelected: (_) => onToggle(category),
+      );
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     final followedChildren = group.children.where((c) => c.followed).length;
-    final badge = group.parent.followed
-        ? 'Whole sector'
-        : followedChildren > 0
-            ? '$followedChildren following'
-            : null;
     final count = group.children.length;
+    final followed = group.parent.followed
+        ? 'Following all of it'
+        : followedChildren > 0
+            ? 'Following $followedChildren of $count'
+            : null;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          expanded: expanded,
+          child: InkWell(
             key: Key('sector-${group.parent.id}'),
             onTap: onExpand,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+              padding: const EdgeInsets.fromLTRB(pageMargin, 12, 16, 12),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        text: group.parent.name,
-                        style: GoogleFonts.inter(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0F172A),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(group.parent.name, style: context.text.titleSmall),
+                        const SizedBox(height: 2),
+                        Text(
+                          followed ?? (count == 1 ? '1 category' : '$count categories'),
+                          style: context.text.bodySmall?.copyWith(color: followed == null ? null : c.accent),
                         ),
-                        children: [
-                          TextSpan(
-                            text: count == 1 ? '  1 category' : '  $count categories',
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w400,
-                              color: const Color(0xFF94A3B8),
-                            ),
-                          ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      ],
                     ),
                   ),
-                  if (badge != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        badge,
-                        style: GoogleFonts.inter(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: 4),
                   AnimatedRotation(
                     turns: expanded ? 0.5 : 0,
                     duration: const Duration(milliseconds: 200),
-                    child: const Icon(Icons.expand_more_rounded, color: Color(0xFF64748B)),
+                    child: Icon(Icons.expand_more_rounded, color: c.muted),
                   ),
                 ],
               ),
             ),
           ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: !expanded
-                ? const SizedBox(width: double.infinity)
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _TopicChip(
-                          category: group.parent,
-                          label: 'All of ${group.parent.name}',
-                          inFlight: inFlight,
-                          onToggle: onToggle,
-                          isSector: true,
-                        ),
-                        ...group.children.map((child) => _TopicChip(
-                              category: child,
-                              inFlight: inFlight,
-                              onToggle: onToggle,
-                            )),
-                      ],
-                    ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !expanded
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(pageMargin, 0, pageMargin, 12),
+                  child: ChipWrap(
+                    children: [
+                      _chip(group.parent, 'All of ${group.parent.name}'),
+                      for (final child in group.children) _chip(child, child.name),
+                    ],
                   ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TopicChip extends StatelessWidget {
-  final TopicCategory category;
-  final String? label;
-  final Set<String> inFlight;
-  final void Function(TopicCategory) onToggle;
-  final bool isSector;
-
-  const _TopicChip({
-    required this.category,
-    this.label,
-    required this.inFlight,
-    required this.onToggle,
-    this.isSector = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isLoading = inFlight.contains(category.id);
-    final followed = category.followed;
-
-    return GestureDetector(
-      onTap: isLoading ? null : () => onToggle(category),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: EdgeInsets.symmetric(
-          horizontal: isSector ? 14 : 12,
-          vertical: isSector ? 8 : 6,
-        ),
-        decoration: BoxDecoration(
-          color: followed ? const Color(0xFF0F172A) : Colors.white,
-          borderRadius: BorderRadius.circular(isSector ? 10 : 8),
-          border: Border.all(
-            color: followed ? const Color(0xFF0F172A) : const Color(0xFFCBD5E1),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isLoading)
-              SizedBox(
-                height: 10,
-                width: 10,
-                child: CircularProgressIndicator(
-                  strokeWidth: 1.5,
-                  color: followed ? Colors.white : const Color(0xFF64748B),
                 ),
-              )
-            else if (followed)
-              Icon(
-                Icons.check_rounded,
-                size: isSector ? 14 : 12,
-                color: Colors.white,
-              ),
-            if (isLoading || followed) const SizedBox(width: 6),
-            Text(
-              label ?? category.name,
-              style: GoogleFonts.inter(
-                fontSize: isSector ? 13 : 12,
-                fontWeight: isSector ? FontWeight.w700 : FontWeight.w500,
-                color: followed ? Colors.white : const Color(0xFF334155),
-              ),
-            ),
-          ],
         ),
-      ),
+      ],
     );
   }
 }

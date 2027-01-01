@@ -117,6 +117,7 @@ class AlertNotifier extends StateNotifier<AlertState> {
           message: a.message,
           notificationSent: a.notificationSent,
           isRead: true,
+          aiProvider: a.aiProvider,
           createdAt: a.createdAt,
         )).toList(),
       );

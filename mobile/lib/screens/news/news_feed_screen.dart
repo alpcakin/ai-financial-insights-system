@@ -1,189 +1,144 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/theme.dart';
 import '../../data/models/news_models.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/news_provider.dart';
-import '../../providers/portfolio_provider.dart';
-import '../../providers/watchlist_provider.dart';
+import '../../widgets/layout.dart';
 import '../topics/topics_screen.dart';
 import 'article_widgets.dart';
 import 'asset_news_screen.dart';
 
 class NewsFeedScreen extends ConsumerStatefulWidget {
-  const NewsFeedScreen({super.key});
+  final ScrollController? scroll;
+
+  const NewsFeedScreen({super.key, this.scroll});
 
   @override
   ConsumerState<NewsFeedScreen> createState() => _NewsFeedScreenState();
 }
 
 class _NewsFeedScreenState extends ConsumerState<NewsFeedScreen> {
-  final _scroll = ScrollController();
+  late final _scroll = widget.scroll ?? ScrollController();
+
+  String get _token => ref.read(authProvider).token ?? '';
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final token = ref.read(authProvider).token ?? '';
-      ref.read(newsProvider.notifier).load(token);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(newsProvider.notifier).load(_token));
   }
 
   @override
   void dispose() {
-    _scroll.dispose();
+    _scroll.removeListener(_onScroll);
+    if (widget.scroll == null) _scroll.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    if (_scroll.position.extentAfter < 400) {
-      ref.read(newsProvider.notifier).loadMore(ref.read(authProvider).token ?? '');
-    }
+    if (_scroll.position.extentAfter < 400) ref.read(newsProvider.notifier).loadMore(_token);
   }
 
-  Future<void> _refresh() async {
-    final token = ref.read(authProvider).token ?? '';
-    await ref.read(newsProvider.notifier).refresh(token);
-  }
+  Future<void> _refresh() => ref.read(newsProvider.notifier).refresh(_token);
 
   void _setCategory(String? category) {
-    final token = ref.read(authProvider).token ?? '';
-    ref.read(newsProvider.notifier).setCategory(token, category);
+    if ((category ?? '') == (ref.read(newsProvider).selectedCategory ?? '')) return;
+    ref.read(newsProvider.notifier).setCategory(_token, category);
+  }
+
+  void _open(FeedArticle article) {
+    if (!article.read) ref.read(newsProvider.notifier).markRead(_token, article.id);
+    showArticle(context, article);
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(newsProvider);
-    final categories = state.categories;
-    final selected = state.selectedCategory;
-    final unread = state.unread;
+    final articles = state.articles;
+    final selected = state.selectedCategory ?? '';
 
     // With stories on screen a failed refresh keeps them and says so here.
     ref.listen<String?>(newsProvider.select((s) => s.error), (_, error) {
-      if (error != null && ref.read(newsProvider).articles.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
-      }
+      if (error != null && ref.read(newsProvider).articles.isNotEmpty) showMessage(context, error);
     });
+
+    Widget body;
+    if (articles.isNotEmpty) {
+      body = ListView.separated(
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 32),
+        itemCount: articles.length + (state.isLoadingMore ? 1 : 0),
+        separatorBuilder: (_, _) => const Divider(indent: pageMargin, endIndent: pageMargin),
+        itemBuilder: (context, index) => index == articles.length
+            ? const LoadingMore()
+            : ArticleRow(article: articles[index], onTap: () => _open(articles[index])),
+      );
+    } else {
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          if (state.isLoading)
+            const LoadingRows()
+          else if (state.error != null)
+            StateMessage.error(title: 'Your news did not load', detail: state.error!, onRetry: _refresh)
+          else if (selected.isEmpty)
+            const _EmptyFeed()
+          else
+            StateMessage(
+              icon: Icons.article_outlined,
+              title: 'No news about $selected yet',
+              detail: 'New stories about it show up here as they arrive.',
+              action: OutlinedButton(onPressed: () => _setCategory(null), child: const Text('Show all news')),
+            ),
+        ],
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 16,
         title: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
           children: [
-            Text(
-              'News',
-              style: GoogleFonts.inter(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: const Color(0xFF0F172A),
-              ),
-            ),
-            if (unread > 0) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F172A),
-                  borderRadius: BorderRadius.circular(20),
-                ),
+            Text('News', style: context.text.headlineMedium),
+            const SizedBox(width: 10),
+            if (state.unread > 0)
+              Flexible(
                 child: Text(
-                  '$unread new',
-                  style: GoogleFonts.inter(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
+                  '${state.unread} unread',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.bodySmall,
                 ),
               ),
-            ],
           ],
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.search_rounded, size: 22),
+            icon: const Icon(Icons.search_rounded),
             tooltip: 'Search news by asset',
             onPressed: () => searchAssetNews(context),
           ),
           IconButton(
-            icon: const Icon(Icons.interests_rounded, size: 20),
+            icon: const Icon(Icons.tune_rounded),
             tooltip: 'Interests: categories and your own topics',
             onPressed: () => openInterests(context, ref),
           ),
+          const SizedBox(width: 8),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        color: const Color(0xFF3B82F6),
-        child: Column(
-          children: [
-            if (categories.isNotEmpty)
-              SizedBox(
-                height: 52,
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    _CategoryPill(
-                      label: 'All',
-                      selected: selected == null || selected.isEmpty,
-                      onTap: () => _setCategory(null),
-                    ),
-                    ...categories.map(
-                      (cat) => _CategoryPill(
-                        label: cat.name,
-                        followed: cat.followed,
-                        selected: selected == cat.name,
-                        onTap: () => _setCategory(cat.name),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            Expanded(
-              child: state.isLoading && state.articles.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
-                  : state.articles.isEmpty
-                      ? ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          children: [
-                            state.error != null
-                                ? _LoadError(message: state.error!, onRetry: _refresh)
-                                : selected == null || selected.isEmpty
-                                    ? const _EmptyFeed()
-                                    : _EmptyFilter(name: selected),
-                          ],
-                        )
-                      : ListView.builder(
-                          controller: _scroll,
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.only(top: 4, bottom: 24),
-                          itemCount: state.articles.length + (state.isLoadingMore ? 1 : 0),
-                          itemBuilder: (context, index) {
-                            if (index == state.articles.length) {
-                              return const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 16),
-                                child: Center(child: CircularProgressIndicator()),
-                              );
-                            }
-                            final article = state.articles[index];
-                            return ArticleCard(article: article, onTap: () => _showDetail(article));
-                          },
-                        ),
-            ),
-          ],
-        ),
+      body: Column(
+        children: [
+          if (state.categories.isNotEmpty)
+            _CategoryFilter(categories: state.categories, selected: selected, onSelect: _setCategory),
+          Expanded(child: RefreshIndicator(onRefresh: _refresh, child: body)),
+        ],
       ),
     );
-  }
-
-  void _showDetail(FeedArticle article) {
-    final token = ref.read(authProvider).token ?? '';
-    if (!article.read) {
-      ref.read(newsProvider.notifier).markRead(token, article.id);
-    }
-    showArticleDetail(context, article);
   }
 }
 
@@ -195,160 +150,97 @@ class _EmptyFeed extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final symbols = {
-      for (final a in ref.watch(portfolioProvider).assets) a.assetSymbol,
-      for (final i in ref.watch(watchlistProvider).items) i.assetSymbol,
-    }.toList();
+    final symbols = watchOwnSymbols(ref);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 80, horizontal: 32),
-      child: Column(
-        children: [
-          const Icon(Icons.article_outlined, size: 48, color: Color(0xFFCBD5E1)),
-          const SizedBox(height: 12),
-          Text(
-            'No articles yet',
-            style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            symbols.isEmpty
-                ? 'News reaches your feed when it matches your portfolio, watchlist or topics. '
-                    'Add an asset, or use search to read about one.'
-                : 'New stories about your assets and topics reach your feed as they arrive. '
-                    'Until then, read what was already analyzed about your assets:',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF94A3B8), height: 1.4),
-          ),
-          if (symbols.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
+    return StateMessage(
+      icon: Icons.article_outlined,
+      title: 'Your feed is empty for now',
+      detail: symbols.isEmpty
+          ? 'Stories reach it when they match your portfolio, watchlist or interests. '
+              'You can also read about any asset right away.'
+          : 'New stories about your assets and interests arrive here. '
+              'Until then, read what was already analyzed about:',
+      action: symbols.isEmpty
+          ? Wrap(
               spacing: 8,
               runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: symbols
-                  .map((symbol) => ActionChip(
-                        label: Text(symbol),
-                        onPressed: () => openAssetPage(context, ref, symbol),
-                      ))
-                  .toList(),
+              children: [
+                FilledButton(onPressed: () => searchAssetNews(context), child: const Text('Search an asset')),
+                OutlinedButton(onPressed: () => openInterests(context, ref), child: const Text('Choose interests')),
+              ],
+            )
+          : ChipWrap(
+              children: [
+                for (final symbol in symbols)
+                  ActionChip(label: Text(symbol), onPressed: () => openAssetPage(context, ref, symbol)),
+              ],
             ),
-          ],
-        ],
-      ),
     );
   }
 }
 
-class _EmptyFilter extends StatelessWidget {
-  final String name;
+/// Everything the user follows first, then the other categories behind a line.
+class _CategoryFilter extends StatefulWidget {
+  final List<FeedCategory> categories;
+  final String selected;
+  final ValueChanged<String?> onSelect;
 
-  const _EmptyFilter({required this.name});
+  const _CategoryFilter({required this.categories, required this.selected, required this.onSelect});
+
+  @override
+  State<_CategoryFilter> createState() => _CategoryFilterState();
+}
+
+class _CategoryFilterState extends State<_CategoryFilter> {
+  final _selectedKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _revealSelected();
+  }
+
+  @override
+  void didUpdateWidget(_CategoryFilter old) {
+    super.didUpdateWidget(old);
+    if (old.selected != widget.selected) _revealSelected();
+  }
+
+  /// A category chosen on Home can be outside the visible part of the row.
+  void _revealSelected() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final chip = _selectedKey.currentContext;
+        if (chip != null) {
+          Scrollable.ensureVisible(chip, alignment: 0.5, duration: const Duration(milliseconds: 200));
+        }
+      });
+
+  Widget _chip(String label, {required bool selected, required VoidCallback onTap}) => ChoiceChip(
+        key: selected ? _selectedKey : null,
+        label: Text(label),
+        showCheckmark: false,
+        selected: selected,
+        onSelected: (_) => onTap(),
+      );
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 80, horizontal: 32),
-      child: Column(
+    final followed = widget.categories.where((c) => c.followed).toList();
+    final others = widget.categories.where((c) => !c.followed).toList();
+    Widget chip(FeedCategory c) =>
+        _chip(c.name, selected: widget.selected == c.name, onTap: () => widget.onSelect(c.name));
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+      child: Row(
+        spacing: 8,
         children: [
-          const Icon(Icons.article_outlined, size: 48, color: Color(0xFFCBD5E1)),
-          const SizedBox(height: 12),
-          Text(
-            'No news about $name yet',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'New stories about it show up here as they arrive.',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF94A3B8), height: 1.4),
-          ),
+          _chip('All', selected: widget.selected.isEmpty, onTap: () => widget.onSelect(null)),
+          ...followed.map(chip),
+          if (followed.isNotEmpty && others.isNotEmpty)
+            Container(width: 1, height: 22, color: context.colors.outline),
+          ...others.map(chip),
         ],
-      ),
-    );
-  }
-}
-
-class _LoadError extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
-
-  const _LoadError({required this.message, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 80, horizontal: 32),
-      child: Column(
-        children: [
-          const Icon(Icons.cloud_off_rounded, size: 48, color: Color(0xFFCBD5E1)),
-          const SizedBox(height: 12),
-          Text(
-            "Couldn't load your news",
-            style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF94A3B8), height: 1.4),
-          ),
-          const SizedBox(height: 16),
-          OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
-        ],
-      ),
-    );
-  }
-}
-
-class _CategoryPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-
-  /// A category or topic the user follows, marked as on the Interests screen.
-  final bool followed;
-  final VoidCallback onTap;
-
-  const _CategoryPill({
-    required this.label,
-    required this.selected,
-    this.followed = false,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final textColor = selected ? Colors.white : const Color(0xFF64748B);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(right: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFF0F172A) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (followed) ...[
-              Icon(Icons.check_rounded, size: 12, color: textColor),
-              const SizedBox(width: 4),
-            ],
-            Text(
-              label,
-              style: GoogleFonts.inter(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: textColor,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

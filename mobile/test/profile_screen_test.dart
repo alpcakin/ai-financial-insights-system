@@ -19,7 +19,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 
 class _FakeManual extends ManualNotifier {
@@ -117,7 +116,7 @@ const _bothOn = ManualSettings(packageEnabled: true, manualEnabled: true, groupi
 const _source = UserSource(id: 's1', url: 'https://x.test/feed.xml', name: 'Feed', fetchIntervalMinutes: 5, enabled: true);
 const _model = UserModel(id: 'm1', kind: 'claude', model: 'claude-haiku-5-5', label: 'Claude Haiku', keyLast4: '1234');
 
-/// The test font is much wider than Inter, so this behaves like a narrow phone.
+/// The test font is much wider than the app font, so this behaves like a narrow phone.
 /// Overflow errors fail the test.
 Future<(_FakeManual, _FakeUser)> _pump(WidgetTester tester, ManualState manual) async {
   tester.view.physicalSize = const Size(400, 800);
@@ -140,15 +139,11 @@ Future<(_FakeManual, _FakeUser)> _pump(WidgetTester tester, ManualState manual) 
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-    FlutterSecureStorage.setMockInitialValues({});
-  });
+  setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
   testWidgets('puts both news modes and the analysis model in one place, on a narrow phone', (tester) async {
     await _pump(tester, const ManualState(settings: _bothOn, sources: [_source], models: [_model]));
     expect(find.text('News & AI'), findsOneWidget);
-    expect(find.text('News package and my sources'), findsOneWidget);
     expect(find.text('News package'), findsOneWidget);
     expect(find.text('My sources'), findsOneWidget);
     expect(find.text('Feeds and AI models'), findsOneWidget);
@@ -171,7 +166,7 @@ void main() {
 
   testWidgets('my sources on without a model says what it needs', (tester) async {
     await _pump(tester, const ManualState(settings: _bothOn, sources: [_source]));
-    expect(find.text('Needs a feed and a working model.'), findsOneWidget);
+    expect(find.text('Needs a feed and a working model'), findsOneWidget);
     expect(find.textContaining('My sources: 1 feed · no model yet'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -200,7 +195,6 @@ void main() {
     );
     await _pump(tester, const ManualState(settings: following, sources: [appFeed, _source], models: [_model]));
     expect(find.textContaining('My sources: the app\'s feeds + 1 feed · Claude Haiku'), findsOneWidget);
-    expect(find.text('My sources only'), findsOneWidget);
   });
 
   testWidgets('feeds and AI models opens one screen with the package model and your models', (tester) async {
@@ -294,7 +288,7 @@ void main() {
       await tester.tap(find.text('Export my data'));
       await tester.pump();
       expect(shared, isEmpty);
-      expect(find.text('Failed to export data. Please try again.'), findsOneWidget);
+      expect(find.text('Your data could not be exported. Please try again.'), findsOneWidget);
     });
 
     testWidgets('a second tap while the file is prepared does nothing', (tester) async {

@@ -7,11 +7,11 @@ String _grouped(double value) {
   return '${parts[0].replaceAll(_thousands, ',')}.${parts[1]}';
 }
 
-/// A dollar amount in cents with thousands separators: "$12,345.67", "-$8.20".
+/// A dollar amount in cents with thousands separators: "$12,345.67", "−$8.20".
 /// With [signed], gains get a "+" too.
 String formatAmount(double value, {bool signed = false}) {
   final cents = (value * 100).round();
-  final sign = cents < 0 ? '-' : signed && cents > 0 ? '+' : '';
+  final sign = cents < 0 ? '−' : signed && cents > 0 ? '+' : '';
   return '$sign\$${_grouped(value.abs())}';
 }
 
@@ -31,3 +31,23 @@ String formatPrice(double value) {
   final kept = trimmed.length - trimmed.indexOf('.') - 1;
   return '\$${kept < 2 ? value.toStringAsFixed(2) : trimmed}';
 }
+
+/// A change in percent, always signed: "+1.20%", "−0.80%".
+String formatPct(double value) {
+  final hundredths = (value * 100).round();
+  final sign = hundredths < 0 ? '−' : hundredths > 0 ? '+' : '';
+  return '$sign${(hundredths.abs() / 100).toStringAsFixed(2)}%';
+}
+
+final _groupedInput = RegExp(r'^[1-9]\d{0,2}(,\d{3})+$');
+
+/// Reads a number the user typed. "5,000" is five thousand, as the app itself writes it.
+/// Any other lone comma is a decimal sign, which Hungarian and Turkish keyboards offer.
+double? parseDecimal(String text) {
+  final value = text.trim().replaceAll(RegExp(r'\s'), '');
+  if (value.contains('.') || _groupedInput.hasMatch(value)) return double.tryParse(value.replaceAll(',', ''));
+  return double.tryParse(value.replaceFirst(',', '.'));
+}
+
+/// A number as it goes into a text field: no grouping, no exponent, no trailing zeros.
+String editableNumber(double value) => value.toStringAsFixed(12).replaceFirst(RegExp(r'\.?0+$'), '');

@@ -2,19 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/format.dart';
+import '../../core/theme.dart';
 import '../../data/models/asset_catalog.dart';
 import '../../data/repositories/asset_repository.dart';
 import '../../providers/asset_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/asset_logo.dart';
+import '../../widgets/layout.dart';
 
-class AssetBrowserModal extends ConsumerStatefulWidget {
-  const AssetBrowserModal({super.key});
+/// Opens the asset list as a page and returns the chosen asset.
+Future<AssetInfo?> pickAsset(BuildContext context, {required String title}) => Navigator.of(context).push<AssetInfo>(
+      MaterialPageRoute(fullscreenDialog: true, builder: (_) => AssetPicker(title: title)),
+    );
+
+class AssetPicker extends ConsumerStatefulWidget {
+  final String title;
+
+  const AssetPicker({super.key, required this.title});
 
   @override
-  ConsumerState<AssetBrowserModal> createState() => _AssetBrowserModalState();
+  ConsumerState<AssetPicker> createState() => _AssetPickerState();
 }
 
-class _AssetBrowserModalState extends ConsumerState<AssetBrowserModal> {
+class _AssetPickerState extends ConsumerState<AssetPicker> {
   String _searchQuery = '';
   String? _selectedType;
 
@@ -82,68 +93,14 @@ class _AssetBrowserModalState extends ConsumerState<AssetBrowserModal> {
     }
   }
 
-  IconData _typeIcon(String type) {
-    switch (type) {
-      case 'stock':
-        return Icons.show_chart;
-      case 'etf':
-        return Icons.pie_chart;
-      case 'crypto':
-        return Icons.currency_bitcoin;
-      case 'commodity':
-        return Icons.inventory_2_outlined;
-      default:
-        return Icons.attach_money;
-    }
-  }
-
-  Color _typeColor(String type) {
-    switch (type) {
-      case 'stock':
-        return Colors.blue;
-      case 'etf':
-        return Colors.purple;
-      case 'crypto':
-        return Colors.orange;
-      case 'commodity':
-        return Colors.brown;
-      default:
-        return Colors.grey;
-    }
-  }
-
-  Widget _typeAvatar(String type) {
-    final color = _typeColor(type);
-    return CircleAvatar(
-      backgroundColor: color.withValues(alpha: 0.15),
-      child: Icon(_typeIcon(type), color: color, size: 20),
-    );
-  }
-
-  Widget _typeChip(String type) {
-    final color = _typeColor(type);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        type,
-        style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600),
-      ),
-    );
-  }
-
-  Widget _assetTile(AssetInfo asset) => ListTile(
-        leading: _typeAvatar(asset.type),
-        title: Text(asset.symbol, style: const TextStyle(fontWeight: FontWeight.bold)),
-        subtitle: Text(asset.name),
-        trailing: _typeChip(asset.type),
+  Widget _assetRow(AssetInfo asset) => _PickerRow(
+        symbol: asset.symbol,
+        lines: [asset.name],
+        trailing: _TypeText(asset.type),
         onTap: () => Navigator.of(context).pop(asset),
       );
 
-  Widget _candidateTile(AssetCandidate candidate) {
+  Widget _candidateRow(AssetCandidate candidate) {
     final catalogAsset = candidate.catalogAsset;
     final String note;
     if (candidate.blocked != null) {
@@ -155,66 +112,66 @@ class _AssetBrowserModalState extends ConsumerState<AssetBrowserModal> {
     } else {
       note = 'In the catalog as ${catalogAsset.symbol}';
     }
-    final exchange = candidate.exchange == null ? '' : ' · ${candidate.exchange}';
 
-    Widget trailing = _typeChip(candidate.type);
+    Widget trailing = _TypeText(candidate.type);
     if (_adding == candidate.symbol) {
-      trailing = const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2));
+      trailing = const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2));
     } else if (candidate.blocked == null && catalogAsset == null) {
-      trailing = const Icon(Icons.add_circle_outline);
+      trailing = Icon(Icons.add_rounded, color: context.colors.accent);
     }
 
-    return ListTile(
-      enabled: candidate.blocked == null && _adding == null,
-      leading: _typeAvatar(candidate.type),
-      title: Text(candidate.symbol, style: const TextStyle(fontWeight: FontWeight.bold)),
-      subtitle: Text('${candidate.name}$exchange\n$note'),
-      isThreeLine: true,
+    return _PickerRow(
+      symbol: candidate.symbol,
+      lines: [
+        if (candidate.exchange == null) candidate.name else '${candidate.name} · ${candidate.exchange}',
+        note,
+      ],
       trailing: trailing,
-      onTap: () => catalogAsset != null ? Navigator.of(context).pop(catalogAsset) : _add(candidate),
+      onTap: candidate.blocked != null || _adding != null
+          ? null
+          : () => catalogAsset != null ? Navigator.of(context).pop(catalogAsset) : _add(candidate),
     );
   }
 
-  List<Widget> _yahooSection() {
+  List<Widget> _yahooSection({required bool nothingListed}) {
     final query = _searchQuery.trim();
     if (query.isEmpty) return [];
-    final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12);
     final results = _yahooResults?.where((c) => _matchesType(c.type)).toList();
+    Widget note(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(pageMargin, 0, pageMargin, 12),
+          child: Text(text, style: context.text.bodySmall),
+        );
 
     return [
-      const Divider(),
+      SectionHeader(nothingListed ? 'Not in the catalog yet' : 'Not the one you need?'),
       if (results == null && !_yahooLoading)
-        ListTile(
-          leading: const Icon(Icons.travel_explore),
-          title: Text('Search Yahoo for "$query"'),
-          subtitle: const Text('For assets that are not listed yet'),
+        InkWell(
           onTap: _searchYahoo,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 12),
+            child: Row(
+              children: [
+                Icon(Icons.travel_explore_rounded, color: context.colors.accent),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Search Yahoo for "$query"',
+                    style: context.text.labelLarge?.copyWith(color: context.colors.accent),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-      if (_yahooLoading)
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Center(child: CircularProgressIndicator()),
-        ),
+      if (_yahooLoading) const LoadingMore(),
       if (results != null) ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Text(
-            'From Yahoo. An asset you add is shared with everyone and analyzed from now on.',
-            style: muted,
-          ),
-        ),
-        if (results.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text('No stocks, ETFs or crypto found on Yahoo.', style: muted),
-          ),
-        ...results.map(_candidateTile),
+        note(results.isEmpty
+            ? 'No stocks, ETFs or crypto found on Yahoo.'
+            : 'From Yahoo. An asset you add is shared with everyone and its news is analyzed from now on.'),
+        ...ruled(results.map(_candidateRow).toList()),
       ],
       if (_yahooError != null)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: Text(_yahooError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        ),
+        Padding(padding: const EdgeInsets.fromLTRB(pageMargin, 8, pageMargin, 16), child: FormError(_yahooError!)),
     ];
   }
 
@@ -222,94 +179,123 @@ class _AssetBrowserModalState extends ConsumerState<AssetBrowserModal> {
   Widget build(BuildContext context) {
     final catalog = ref.watch(assetCatalogProvider);
 
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Column(
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.close_rounded),
+          tooltip: 'Close',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        titleSpacing: 0,
+        title: Text(widget.title),
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(pageMargin, 6, pageMargin, 8),
+            child: TextField(
+              autofocus: true,
+              autocorrect: false,
+              textInputAction: TextInputAction.search,
+              decoration: const InputDecoration(
+                hintText: 'Symbol or name, such as AAPL or Apple',
+                prefixIcon: Icon(Icons.search_rounded),
+              ),
+              inputFormatters: [LengthLimitingTextInputFormatter(50)],
+              onChanged: _onQueryChanged,
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+            child: Row(
+              spacing: 8,
+              children: [
+                for (final type in [null, 'stock', 'etf', 'crypto', 'commodity'])
+                  ChoiceChip(
+                    label: Text(type == null ? 'All' : assetTypeLabel(type)),
+                    showCheckmark: false,
+                    selected: _selectedType == type,
+                    onSelected: (_) => setState(() => _selectedType = type),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          Expanded(
+            child: catalog.when(
+              loading: () => const SingleChildScrollView(child: LoadingRows()),
+              error: (_, _) => SingleChildScrollView(
+                child: StateMessage.error(
+                  title: 'The assets did not load',
+                  detail: 'Check your connection and try again.',
+                  onRetry: () => ref.invalidate(assetCatalogProvider),
+                ),
+              ),
+              data: (assets) {
+                final filtered = _filter(assets);
+                final yahoo = _yahooSection(nothingListed: filtered.isEmpty);
+                return ListView.separated(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.only(bottom: 32),
+                  itemCount: filtered.length + yahoo.length,
+                  separatorBuilder: (_, index) => index < filtered.length - 1
+                      ? const Divider(indent: pageMargin, endIndent: pageMargin)
+                      : const SizedBox.shrink(),
+                  itemBuilder: (context, index) =>
+                      index < filtered.length ? _assetRow(filtered[index]) : yahoo[index - filtered.length],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TypeText extends StatelessWidget {
+  final String type;
+
+  const _TypeText(this.type);
+
+  @override
+  Widget build(BuildContext context) => Text(assetTypeLabel(type), style: context.text.labelSmall);
+}
+
+class _PickerRow extends StatelessWidget {
+  final String symbol;
+  final List<String> lines;
+  final Widget trailing;
+  final VoidCallback? onTap;
+
+  const _PickerRow({required this.symbol, required this.lines, required this.trailing, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 11),
+        child: Row(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Browse Assets',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(context).pop(null),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: TextField(
-                decoration: const InputDecoration(
-                  hintText: 'Search symbol or name...',
-                  prefixIcon: Icon(Icons.search),
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-                inputFormatters: [LengthLimitingTextInputFormatter(50)],
-                onChanged: _onQueryChanged,
-              ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Row(
-                children: [
-                  FilterChip(
-                    label: const Text('All'),
-                    selected: _selectedType == null,
-                    onSelected: (_) => setState(() => _selectedType = null),
-                  ),
-                  const SizedBox(width: 8),
-                  for (final type in ['stock', 'etf', 'crypto', 'commodity'])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(type[0].toUpperCase() + type.substring(1)),
-                        selected: _selectedType == type,
-                        onSelected: (_) => setState(
-                          () => _selectedType = _selectedType == type ? null : type,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+            AssetLogo(symbol),
+            const SizedBox(width: 12),
             Expanded(
-              child: catalog.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, _) => Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('Could not load assets'),
-                      TextButton(
-                        onPressed: () => ref.invalidate(assetCatalogProvider),
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-                data: (assets) {
-                  final filtered = _filter(assets);
-                  final yahoo = _yahooSection();
-                  return ListView.builder(
-                    itemCount: filtered.length + yahoo.length,
-                    itemBuilder: (context, index) => index < filtered.length
-                        ? _assetTile(filtered[index])
-                        : yahoo[index - filtered.length],
-                  );
-                },
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(symbol, style: context.text.titleSmall),
+                  for (final line in lines) ...[
+                    const SizedBox(height: 2),
+                    Text(line, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.text.bodySmall),
+                  ],
+                ],
               ),
             ),
+            const SizedBox(width: 12),
+            trailing,
           ],
         ),
       ),

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/format.dart';
 import '../../core/money.dart';
+import '../../core/theme.dart';
 import '../../data/models/asset_catalog.dart';
 import '../../data/models/news_models.dart';
 import '../../data/models/portfolio_models.dart';
@@ -14,9 +15,13 @@ import '../../providers/auth_provider.dart';
 import '../../providers/news_provider.dart';
 import '../../providers/portfolio_provider.dart';
 import '../../providers/watchlist_provider.dart';
+import '../../widgets/asset_logo.dart';
+import '../../widgets/impact.dart';
+import '../../widgets/info_tip.dart';
+import '../../widgets/layout.dart';
 import '../home/alert_setting_sheet.dart';
-import '../home/asset_browser_modal.dart';
-import '../home/edit_asset_sheet.dart';
+import '../home/asset_picker.dart';
+import '../home/holding_sheet.dart';
 import 'article_widgets.dart';
 
 /// Opens the page of an asset known only by its symbol, such as one from the
@@ -30,12 +35,58 @@ void openAssetPage(BuildContext context, WidgetRef ref, String symbol) {
 
 /// Lets the user pick any asset, then opens its page.
 Future<void> searchAssetNews(BuildContext context) async {
-  final asset = await showDialog<AssetInfo>(
-    context: context,
-    builder: (_) => const AssetBrowserModal(),
-  );
+  final asset = await pickAsset(context, title: 'Search news by asset');
   if (asset == null || !context.mounted) return;
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssetNewsScreen(asset: asset)));
+}
+
+Future<void> addToWatchlist(BuildContext context, WidgetRef ref, String symbol) async {
+  try {
+    await ref.read(watchlistProvider.notifier).add(ref.read(authProvider).token ?? '', symbol: symbol);
+    if (context.mounted) showMessage(context, '$symbol is on your watchlist. New stories about it will reach your feed.');
+  } catch (_) {
+    if (context.mounted) showMessage(context, ref.read(watchlistProvider).error ?? '$symbol could not be added.');
+  }
+}
+
+/// Returns whether the holding is gone.
+Future<bool> removeHolding(BuildContext context, WidgetRef ref, PortfolioAsset holding) async {
+  final symbol = holding.assetSymbol;
+  final confirmed = await confirmRemoval(
+    context,
+    title: 'Remove $symbol?',
+    message: '${formatQuantity(holding.quantity)} $symbol will be removed from your portfolio.',
+    action: 'Remove',
+  );
+  if (!confirmed || !context.mounted) return false;
+  try {
+    await ref.read(portfolioProvider.notifier).remove(ref.read(authProvider).token ?? '', id: holding.id);
+    if (context.mounted) showMessage(context, '$symbol removed from your portfolio');
+    return true;
+  } catch (_) {
+    if (context.mounted) showMessage(context, ref.read(portfolioProvider).error ?? '$symbol could not be removed.');
+    return false;
+  }
+}
+
+/// Returns whether the asset is off the watchlist.
+Future<bool> removeWatched(BuildContext context, WidgetRef ref, WatchlistItem item) async {
+  final symbol = item.assetSymbol;
+  final confirmed = await confirmRemoval(
+    context,
+    title: 'Stop watching $symbol?',
+    message: '$symbol will be removed from your watchlist.',
+    action: 'Stop watching',
+  );
+  if (!confirmed || !context.mounted) return false;
+  try {
+    await ref.read(watchlistProvider.notifier).remove(ref.read(authProvider).token ?? '', id: item.id);
+    if (context.mounted) showMessage(context, '$symbol removed from your watchlist');
+    return true;
+  } catch (_) {
+    if (context.mounted) showMessage(context, ref.read(watchlistProvider).error ?? '$symbol could not be removed.');
+    return false;
+  }
 }
 
 /// One asset: its price, the user's holding or watch and its price alert, then
@@ -79,125 +130,77 @@ class _AssetNewsScreenState extends ConsumerState<AssetNewsScreen> {
   }
 
   /// The catalog is read only when the page was opened without the name.
-  String _name() {
-    if (widget.asset.name.isNotEmpty) return widget.asset.name;
+  AssetInfo _asset() {
+    if (widget.asset.name.isNotEmpty) return widget.asset;
     final catalog = ref.watch(assetCatalogProvider).valueOrNull ?? const <AssetInfo>[];
-    final known = catalog.where((a) => a.symbol == _symbol);
-    return known.isEmpty ? '' : known.first.name;
+    return catalog.where((a) => a.symbol == _symbol).firstOrNull ?? widget.asset;
   }
 
   Future<void> _pickAnother() async {
-    final asset = await showDialog<AssetInfo>(
-      context: context,
-      builder: (_) => const AssetBrowserModal(),
-    );
+    final asset = await pickAsset(context, title: 'Search news by asset');
     if (asset == null || !mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => AssetNewsScreen(asset: asset)),
-    );
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => AssetNewsScreen(asset: asset)));
   }
 
-  Future<void> _addToWatchlist() async {
+  Future<void> _watch() async {
     setState(() => _adding = true);
-    try {
-      await ref.read(watchlistProvider.notifier).add(_token, symbol: _symbol);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$_symbol added to your watchlist. New news about it will reach your feed.')),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        final error = ref.read(watchlistProvider).error ?? 'Failed to add to watchlist';
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
-      }
-    } finally {
-      if (mounted) setState(() => _adding = false);
-    }
+    await addToWatchlist(context, ref, _symbol);
+    if (mounted) setState(() => _adding = false);
   }
 
-  void _showDetail(FeedArticle article) {
+  void _open(FeedArticle article) {
     if (!article.read) {
       // Only marks anything when the story is also in the feed.
       ref.read(newsProvider.notifier).markRead(_token, article.id);
       ref.read(assetNewsProvider(_symbol).notifier).showAsRead(article.id);
     }
-    showArticleDetail(context, article);
+    showArticle(context, article);
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(assetNewsProvider(_symbol));
-    final name = _name();
+    Future<void> reload() => ref.read(assetNewsProvider(_symbol).notifier).load(_token);
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 16,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _symbol,
-              style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700, color: const Color(0xFF0F172A)),
-            ),
-            if (name.isNotEmpty)
-              Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B)),
-              ),
-          ],
-        ),
+        titleSpacing: 0,
+        title: Text(_symbol),
         actions: [
           IconButton(
-            icon: const Icon(Icons.search_rounded, size: 22),
+            icon: const Icon(Icons.search_rounded),
             tooltip: 'Search another asset',
             onPressed: _pickAnother,
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.read(assetNewsProvider(_symbol).notifier).load(_token),
-        color: const Color(0xFF3B82F6),
+        onRefresh: reload,
         child: ListView(
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.only(bottom: 32),
           children: [
-            _AssetHeader(symbol: _symbol, adding: _adding, onAdd: _addToWatchlist),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Text(
-                'News',
-                style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700, color: _ink),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-              child: Text(
-                'Last 30 days, as tagged by your model. Includes low importance news that the feed leaves out.',
-                style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF94A3B8), height: 1.4),
-              ),
+            _AssetHeader(asset: _asset(), adding: _adding, onWatch: _watch),
+            const SectionHeader(
+              'News, last 30 days',
+              info: InfoTip('Every story your model tagged with this asset, including the low-impact ones '
+                  'that your feed leaves out.'),
             ),
             if (state.isLoading && state.articles.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 60),
-                child: Center(child: CircularProgressIndicator()),
-              )
+              const LoadingRows(count: 4)
             else if (state.error != null && state.articles.isEmpty)
-              _Message(title: 'Could not load the news', detail: state.error!)
+              StateMessage.error(title: 'The news did not load', detail: state.error!, onRetry: reload)
             else if (state.articles.isEmpty)
-              const _Message(
+              const StateMessage(
+                icon: Icons.article_outlined,
                 title: 'No news yet',
-                detail: 'Nothing about this asset has been analyzed in the last 30 days.',
+                detail: 'No story about this asset was analyzed in the last 30 days.',
               )
             else ...[
-              ...state.articles.map((a) => ArticleCard(article: a, onTap: () => _showDetail(a))),
-              if (state.isLoadingMore)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Center(child: CircularProgressIndicator()),
-                ),
+              ...ruled([for (final a in state.articles) ArticleRow(article: a, onTap: () => _open(a))]),
+              if (state.isLoadingMore) const LoadingMore(),
             ],
           ],
         ),
@@ -206,154 +209,114 @@ class _AssetNewsScreenState extends ConsumerState<AssetNewsScreen> {
   }
 }
 
-const _ink = Color(0xFF0F172A);
-const _muted = Color(0xFF64748B);
-const _green = Color(0xFF10B981);
-const _red = Color(0xFFEF4444);
-
-/// The asset's price, the user's holding or watch, what can be done with it and,
-/// quietly, its price alert. An asset the user does not track offers the watchlist.
+/// The asset's price, the user's holding or watch, what can be done with it and its
+/// price alert. An asset the user does not track offers to follow or add it.
 class _AssetHeader extends ConsumerWidget {
-  final String symbol;
+  final AssetInfo asset;
   final bool adding;
-  final VoidCallback onAdd;
+  final VoidCallback onWatch;
 
-  const _AssetHeader({required this.symbol, required this.adding, required this.onAdd});
-
-  Future<void> _remove(BuildContext context, WidgetRef ref, {PortfolioAsset? holding, WatchlistItem? watched}) async {
-    final fromPortfolio = holding != null;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(fromPortfolio ? 'Remove $symbol?' : 'Stop watching $symbol?'),
-        content: Text(fromPortfolio
-            ? '$symbol will be removed from your portfolio.'
-            : '$symbol will be removed from your watchlist.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: _red),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    final token = ref.read(authProvider).token ?? '';
-    try {
-      if (fromPortfolio) {
-        await ref.read(portfolioProvider.notifier).remove(token, id: holding.id);
-      } else {
-        await ref.read(watchlistProvider.notifier).remove(token, id: watched!.id);
-      }
-    } catch (_) {
-      if (!context.mounted) return;
-      final error = fromPortfolio ? ref.read(portfolioProvider).error : ref.read(watchlistProvider).error;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error ?? 'Failed to remove')));
-    }
-  }
+  const _AssetHeader({required this.asset, required this.adding, required this.onWatch});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final symbol = asset.symbol;
     final portfolio = ref.watch(portfolioProvider);
     final watchlist = ref.watch(watchlistProvider);
-    final holdings = portfolio.assets.where((a) => a.assetSymbol == symbol);
-    final watches = watchlist.items.where((i) => i.assetSymbol == symbol);
-    final holding = holdings.isEmpty ? null : holdings.first;
-    final watched = watches.isEmpty ? null : watches.first;
-
-    if (holding == null && watched == null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-        child: SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: adding || watchlist.isLoading || portfolio.isLoading ? null : onAdd,
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: Text('Add to watchlist', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
-          ),
-        ),
-      );
-    }
-
+    final holding = portfolio.assets.where((a) => a.assetSymbol == symbol).firstOrNull;
+    final watched = watchlist.items.where((i) => i.assetSymbol == symbol).firstOrNull;
+    final tracked = holding != null || watched != null;
+    final busy = adding || watchlist.isLoading || portfolio.isLoading;
     final price = holding?.currentPrice ?? watched?.currentPrice;
-    final todayPct = holding?.dailyChangePct ?? watched?.priceChangePct;
+    final type = asset.type.isNotEmpty ? asset.type : holding?.assetType ?? watched?.assetType ?? '';
+    void addHolding() => showAppSheet<void>(context, HoldingSheet.add(asset: asset));
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(pageMargin, 8, pageMargin, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.end,
-            children: [
-              Text(
-                price == null ? '—' : formatPrice(price),
-                style: GoogleFonts.inter(fontSize: 30, fontWeight: FontWeight.w800, color: _ink),
-              ),
-              if (todayPct != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 5),
-                  child: Text(
-                    '${todayPct >= 0 ? '+' : ''}${todayPct.toStringAsFixed(2)}% today',
-                    style: GoogleFonts.inter(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: todayPct >= 0 ? _green : _red,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (holding != null)
-            _Holding(holding: holding)
-          else
-            Row(
-              children: [
-                const Icon(Icons.visibility_outlined, size: 16, color: _muted),
-                const SizedBox(width: 6),
-                Text('On your watchlist', style: GoogleFonts.inter(fontSize: 13, color: _muted)),
-              ],
-            ),
-          const SizedBox(height: 12),
           Row(
             children: [
-              if (holding != null) ...[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => showEditAssetSheet(context, ref, holding),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: _ink,
-                      side: const BorderSide(color: Color(0xFFCBD5E1)),
-                      minimumSize: const Size(0, 44),
-                    ),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('Edit'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
+              AssetLogo(symbol, size: 44),
+              const SizedBox(width: 12),
               Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _remove(context, ref, holding: holding, watched: watched),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _red,
-                    side: BorderSide(color: _red.withAlpha(90)),
-                    minimumSize: const Size(0, 44),
-                  ),
-                  icon: Icon(
-                    holding != null ? Icons.delete_outline_rounded : Icons.visibility_off_outlined,
-                    size: 18,
-                  ),
-                  label: Text(holding != null ? 'Remove' : 'Stop watching'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(asset.name.isEmpty ? symbol : asset.name, style: context.text.titleMedium),
+                    if (type.isNotEmpty) Text(assetTypeLabel(type), style: context.text.bodySmall),
+                  ],
                 ),
               ),
             ],
           ),
-          _PriceAlertRow(symbol: symbol),
+          if (tracked) ...[
+            const SizedBox(height: 16),
+            if (price == null)
+              Text('No price right now', style: context.text.titleLarge)
+            else
+              Wrap(
+                spacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(formatPrice(price), style: context.text.displaySmall),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ChangeText(holding != null ? holding.dailyChangePct : watched!.priceChangePct,
+                          style: context.text.titleSmall),
+                      const SizedBox(width: 6),
+                      Text('today', style: context.text.bodyMedium?.copyWith(color: context.colors.muted)),
+                    ],
+                  ),
+                ],
+              ),
+            if (holding != null) ...[const SizedBox(height: 14), _Holding(holding: holding)],
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (holding != null) ...[
+                  OutlinedButton(onPressed: addHolding, child: const Text('Add purchase')),
+                  OutlinedButton(
+                    onPressed: () => showAppSheet<void>(context, HoldingSheet.edit(holding: holding)),
+                    child: const Text('Edit'),
+                  ),
+                  TextButton(
+                    onPressed: () => removeHolding(context, ref, holding),
+                    style: TextButton.styleFrom(foregroundColor: context.colors.loss),
+                    child: const Text('Remove'),
+                  ),
+                ] else ...[
+                  OutlinedButton(onPressed: addHolding, child: const Text('I own this')),
+                  TextButton(
+                    onPressed: () => removeWatched(context, ref, watched!),
+                    style: TextButton.styleFrom(foregroundColor: context.colors.loss),
+                    child: const Text('Stop watching'),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            _PriceAlertRow(symbol: symbol),
+          ] else ...[
+            const SizedBox(height: 14),
+            Text(
+              'Follow it to see its price, get its news in your feed and be told when it moves unusually.',
+              style: context.text.bodyMedium?.copyWith(color: context.colors.muted),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton(onPressed: busy ? null : onWatch, child: const Text('Add to watchlist')),
+                OutlinedButton(onPressed: busy ? null : addHolding, child: const Text('I own this')),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -368,30 +331,27 @@ class _Holding extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cost = holding.quantity * holding.purchasePrice;
-    final value = holding.currentValue ?? cost;
-    final pnl = value - cost;
-    final pnlPct = cost > 0 ? pnl / cost * 100 : 0.0;
-    final pnlColor = pnl >= 0 ? _green : _red;
+    final value = holding.currentValue;
+    final pnl = value == null ? null : value - cost;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        children: [
-          _Line(label: 'Quantity', value: formatQuantity(holding.quantity)),
-          _Line(label: 'Bought at', value: formatPrice(holding.purchasePrice)),
-          _Line(label: 'Value', value: formatAmount(value)),
+    return Column(
+      children: [
+        const Divider(),
+        _Line(label: 'You hold', value: formatQuantity(holding.quantity)),
+        const Divider(),
+        _Line(label: 'Bought at', value: formatPrice(holding.purchasePrice)),
+        const Divider(),
+        _Line(label: 'Value', value: value == null ? 'No price' : formatAmount(value)),
+        if (pnl != null) ...[
+          const Divider(),
           _Line(
-            label: 'Profit / loss',
-            value: '${formatAmount(pnl, signed: true)} (${pnl >= 0 ? '+' : ''}${pnlPct.toStringAsFixed(2)}%)',
-            color: pnlColor,
+            label: pnl < 0 ? 'Loss' : 'Profit',
+            value: '${formatAmount(pnl, signed: true)} (${formatPct(cost > 0 ? pnl / cost * 100 : 0)})',
+            color: context.colors.direction((pnl * 100).round()),
           ),
         ],
-      ),
+        const Divider(),
+      ],
     );
   }
 }
@@ -399,24 +359,20 @@ class _Holding extends StatelessWidget {
 class _Line extends StatelessWidget {
   final String label;
   final String value;
-  final Color color;
+  final Color? color;
 
-  const _Line({required this.label, required this.value, this.color = _ink});
+  const _Line({required this.label, required this.value, this.color});
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
         children: [
-          Text(label, style: GoogleFonts.inter(fontSize: 13, color: _muted)),
+          Text(label, style: context.text.bodyMedium?.copyWith(color: context.colors.muted)),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: color),
-            ),
+            child: Text(value, textAlign: TextAlign.end, style: context.text.titleSmall?.copyWith(color: color)),
           ),
         ],
       ),
@@ -424,8 +380,8 @@ class _Line extends StatelessWidget {
   }
 }
 
-/// The asset's price alert, kept quiet: one muted line that opens the choice.
-/// The automatic one shows today's threshold.
+/// The asset's price alert as one line that opens the choice. The automatic one
+/// shows today's threshold.
 class _PriceAlertRow extends ConsumerWidget {
   final String symbol;
 
@@ -448,57 +404,21 @@ class _PriceAlertRow extends ConsumerWidget {
 
     return InkWell(
       onTap: () => showAlertSettingSheet(context, symbol),
-      borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: 13),
         child: Row(
           children: [
-            const Icon(Icons.notifications_none_rounded, size: 16, color: Color(0xFF94A3B8)),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                text,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(fontSize: 12, color: _muted),
-              ),
+            Icon(
+              setting.mode == 'off' ? Icons.notifications_off_outlined : Icons.notifications_none_rounded,
+              size: 20,
+              color: context.colors.muted,
             ),
-            const SizedBox(width: 6),
-            Text(
-              'Change',
-              style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFF3B82F6)),
-            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text, style: context.text.bodyMedium)),
+            const SizedBox(width: 10),
+            Text('Change', style: context.text.labelLarge?.copyWith(color: context.colors.accent)),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _Message extends StatelessWidget {
-  final String title;
-  final String detail;
-
-  const _Message({required this.title, required this.detail});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 60, horizontal: 32),
-      child: Column(
-        children: [
-          const Icon(Icons.article_outlined, size: 48, color: Color(0xFFCBD5E1)),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            detail,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF94A3B8), height: 1.4),
-          ),
-        ],
       ),
     );
   }

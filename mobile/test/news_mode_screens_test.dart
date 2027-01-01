@@ -17,7 +17,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class _FakeManual extends ManualNotifier {
   final List<bool?> follows = [];
@@ -166,7 +165,7 @@ const _models = [
   UserModel(id: 'm2', kind: 'compatible', model: 'local-model-with-long-name', label: 'Stopped one', baseUrl: 'https://x.test/v1', keyLast4: '9876', stoppedReason: 'quota'),
 ];
 
-/// The test font is much wider than Inter, so this behaves like a narrow phone.
+/// The test font is much wider than the app font, so this behaves like a narrow phone.
 /// Overflow errors fail the test.
 Future<void> _pump(WidgetTester tester, Widget child, List<Override> overrides) async {
   tester.view.physicalSize = const Size(400, 800);
@@ -184,10 +183,7 @@ Future<void> _reveal(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-    FlutterSecureStorage.setMockInitialValues({});
-  });
+  setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
   group('News & AI screen', () {
     List<Override> overrides(ManualState state, {_FakeManual? manual, _FakeUser? user}) => [
@@ -203,7 +199,7 @@ void main() {
       for (final block in ['Feeds', 'AI models', 'Options']) {
         expect(find.text(block), findsOneWidget);
       }
-      expect(find.text('Off: every article is its own card and is analyzed separately.'), findsOneWidget);
+      expect(find.text('Off: every article is its own story and is analyzed separately.'), findsOneWidget);
       await _reveal(tester, find.text('Stopped one'));
       expect(find.text('Could not reach this feed'), findsOneWidget);
       expect(find.text('Paused · Every 7 minutes · x.test'), findsOneWidget);
@@ -330,7 +326,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a model that passes its test closes the sheet with a short success mark', (tester) async {
+    testWidgets('a model that passes its test closes the sheet and says so', (tester) async {
       final manual = _AddsModel(const ManualState(settings: _settings, sources: _sources, models: _models));
       await _pump(tester, const ManualModeScreen(), overrides(manual.state, manual: manual));
       await _reveal(tester, find.text('Add a model'));
@@ -342,11 +338,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Test and save'), findsNothing);
-      expect(find.text('Successful'), findsOneWidget);
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      await tester.pump(const Duration(seconds: 2));
+      expect(find.textContaining('works and reads your feeds'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
-      expect(find.text('Successful'), findsNothing);
+      expect(find.textContaining('works and reads your feeds'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -432,32 +427,31 @@ void main() {
     });
   });
 
-  group('Article card', () {
+  group('Article row', () {
     testWidgets('fits long names on a narrow phone and marks manual news', (tester) async {
-      await _pump(tester, Scaffold(body: ArticleCard(article: _article(), onTap: () {})), []);
-      expect(find.text('Manual'), findsOneWidget);
+      await _pump(tester, Scaffold(body: ArticleRow(article: _article(), onTap: () {})), []);
+      expect(find.textContaining('Your source'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('marks a story no model could analyze', (tester) async {
       final article = _article(failed: true, analyzedBy: null, analyzedByName: null, summary: null, severity: null);
-      await _pump(tester, Scaffold(body: ArticleCard(article: article, onTap: () {})), []);
-      expect(find.text('Analysis failed: none of your models could analyze this article.'), findsOneWidget);
+      await _pump(tester, Scaffold(body: ArticleRow(article: article, onTap: () {})), []);
+      expect(find.text('None of your models could analyze this story.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('names the followed topics that brought the story, on a narrow phone', (tester) async {
       final article = _article(topics: const ['A topic with a very long name that keeps going', 'Gold', 'Third']);
-      await _pump(tester, Scaffold(body: ArticleCard(article: article, onTap: () {})), []);
-      expect(find.text('Gold'), findsOneWidget);
-      expect(find.text('Third'), findsNothing);
-      expect(find.byIcon(Icons.sell_outlined), findsNWidgets(2));
+      await _pump(tester, Scaffold(body: ArticleRow(article: article, onTap: () {})), []);
+      expect(find.textContaining('and Gold'), findsOneWidget);
+      expect(find.textContaining('Third'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('package news has no manual mark', (tester) async {
-      await _pump(tester, Scaffold(body: ArticleCard(article: _article(mode: 'package'), onTap: () {})), []);
-      expect(find.text('Manual'), findsNothing);
+      await _pump(tester, Scaffold(body: ArticleRow(article: _article(mode: 'package'), onTap: () {})), []);
+      expect(find.textContaining('Your source'), findsNothing);
     });
   });
 
@@ -470,38 +464,38 @@ void main() {
     testWidgets('switches between models on the same article', (tester) async {
       await _pump(
         tester,
-        Scaffold(body: ArticleDetailSheet(article: _article())),
+        ArticleScreen(article: _article()),
         [newsRepositoryProvider.overrideWithValue(_FakeNews(analyses: analyses))],
       );
       await tester.pumpAndSettle();
-      expect(find.text('COMPARE MODELS'), findsOneWidget);
+      expect(find.text('Compare models'), findsOneWidget);
       expect(find.text('The first model says this.'), findsOneWidget);
-      expect(find.text('Severity: High'), findsOneWidget);
+      expect(find.text('High impact'), findsOneWidget);
 
       await tester.tap(find.text('Second'));
       await tester.pump();
       expect(find.text('The second model disagrees.'), findsOneWidget);
       expect(find.text('The first model says this.'), findsNothing);
-      expect(find.text('Severity: Low'), findsOneWidget);
-      expect(find.text('negative'), findsOneWidget);
+      expect(find.text('Low impact'), findsOneWidget);
+      expect(find.text('Negative'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('has no tabs when one model analyzed it', (tester) async {
       await _pump(
         tester,
-        Scaffold(body: ArticleDetailSheet(article: _article())),
+        ArticleScreen(article: _article()),
         [newsRepositoryProvider.overrideWithValue(_FakeNews(analyses: analyses.sublist(0, 1)))],
       );
       await tester.pumpAndSettle();
-      expect(find.text('COMPARE MODELS'), findsNothing);
-      expect(find.text('Analyzed by'), findsOneWidget);
+      expect(find.text('Compare models'), findsNothing);
+      expect(find.textContaining('Analyzed by'), findsOneWidget);
     });
 
     testWidgets('says under the analysis that it is not investment advice', (tester) async {
       await _pump(
         tester,
-        Scaffold(body: ArticleDetailSheet(article: _article())),
+        ArticleScreen(article: _article()),
         [newsRepositoryProvider.overrideWithValue(_FakeNews(analyses: analyses.sublist(0, 1)))],
       );
       await tester.pumpAndSettle();
@@ -512,7 +506,7 @@ void main() {
     testWidgets('has no notice when there is no analysis to read', (tester) async {
       await _pump(
         tester,
-        Scaffold(body: ArticleDetailSheet(article: _article(summary: null, failed: true))),
+        ArticleScreen(article: _article(summary: null, failed: true)),
         [newsRepositoryProvider.overrideWithValue(_FakeNews())],
       );
       await tester.pumpAndSettle();
@@ -531,7 +525,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Add to watchlist'), findsOneWidget);
-      expect(find.text('Low'), findsOneWidget);
+      expect(find.textContaining('Low impact'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

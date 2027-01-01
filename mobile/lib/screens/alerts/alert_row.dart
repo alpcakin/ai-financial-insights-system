@@ -1,154 +1,124 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/format.dart';
 import '../../core/severity.dart';
+import '../../core/theme.dart';
 import '../../data/models/alert_models.dart';
-import '../../widgets/ai_provider_badge.dart';
+import '../../widgets/impact.dart';
+import '../manual/manual_mode_screen.dart';
 import '../news/article_widgets.dart';
 import '../news/asset_news_screen.dart';
 
 /// What tapping an alert opens: the story of a news alert, the page of the
-/// asset that moved, or nothing.
+/// asset that moved, the models when one stopped, or nothing.
 VoidCallback? alertTarget(BuildContext context, WidgetRef ref, AlertItem alert) {
   final articleId = alert.articleId;
   final symbol = alert.assetSymbol;
+  if (alert.alertType == 'model_stopped') {
+    return () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ManualModeScreen()));
+  }
   if (articleId != null) return () => openFeedArticle(context, ref, articleId);
   if (alert.alertType == 'volatility' && symbol != null) return () => openAssetPage(context, ref, symbol);
   return null;
 }
 
-class AlertCard extends StatelessWidget {
+class AlertRow extends StatelessWidget {
   final AlertItem alert;
+  final bool isNew;
 
   /// Opens what the alert is about; null when there is nothing to open.
   final VoidCallback? onTap;
 
-  const AlertCard({super.key, required this.alert, this.onTap});
+  const AlertRow({super.key, required this.alert, this.isNew = false, this.onTap});
 
   bool get _isImpact => alert.alertType == 'impact';
   bool get _isModelStopped => alert.alertType == 'model_stopped';
 
-  String _timeAgo() {
-    final dt = DateTime.tryParse(alert.createdAt);
-    if (dt == null) return '';
-    final diff = DateTime.now().difference(dt);
-    if (diff.inDays > 0) return '${diff.inDays}d ago';
-    if (diff.inHours > 0) return '${diff.inHours}h ago';
-    return '${diff.inMinutes}m ago';
+  /// Alert messages start with the symbol, which the row shows apart.
+  String _message() {
+    final message = alert.message ?? '';
+    final symbol = alert.assetSymbol;
+    if (symbol == null || !message.startsWith(symbol)) return message;
+    return capitalize(message.substring(symbol.length).replaceFirst(RegExp(r'^:?\s*'), ''));
   }
 
   @override
   Widget build(BuildContext context) {
-    final color = severityColor(alert.severity);
+    final c = context.colors;
+    final severity = alert.severity;
+    final meta = [
+      if (_isImpact && severity != null) '${severityLabel(severity)} impact' else if (!_isModelStopped) 'Price move',
+      timeAgo(alert.createdAt),
+      if (alert.aiProviderName != null) alert.aiProviderName!,
+    ].join(' · ');
 
-    final card = Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: color.withAlpha(15),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: color.withAlpha(60)),
-            ),
-            child: Icon(
-              _isModelStopped
-                  ? Icons.warning_amber_rounded
-                  : _isImpact
-                      ? Icons.article_rounded
-                      : Icons.trending_up_rounded,
-              color: color,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (alert.assetSymbol != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(pageMargin, 14, onTap == null ? pageMargin : 12, 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (isNew) ...[const UnreadDot(), const SizedBox(width: 8)],
+                      if (_isModelStopped) ...[
+                        Icon(Icons.warning_amber_rounded, size: 18, color: c.caution),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
                         child: Text(
-                          alert.assetSymbol!,
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
+                          alert.assetSymbol ?? 'Your AI model stopped',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text.titleSmall,
                         ),
                       ),
-                    const SizedBox(width: 6),
-                    if (alert.severity != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: color.withAlpha(15),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: color.withAlpha(80)),
-                        ),
-                        child: Text(
-                          severityLabel(alert.severity!),
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    if (alert.aiProviderName != null) ...[
-                      const SizedBox(width: 6),
-                      Flexible(flex: 3, child: AiProviderBadge(name: alert.aiProviderName)),
+                      const SizedBox(width: 8),
+                      if (_isImpact && severity != null)
+                        ExcludeSemantics(child: ImpactBars(severity))
+                      else if (!_isModelStopped)
+                        Icon(Icons.show_chart_rounded, size: 17, color: c.muted),
                     ],
-                    const Spacer(),
-                    Text(
-                      _timeAgo(),
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        color: const Color(0xFF94A3B8),
-                      ),
-                    ),
-                  ],
-                ),
-                if (alert.message != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    alert.message!,
-                    maxLines: _isModelStopped ? 4 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(
-                      fontSize: 13,
-                      color: const Color(0xFF334155),
-                      height: 1.4,
-                    ),
                   ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _message(),
+                    maxLines: 6,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text.bodyMedium,
+                  ),
+                  const SizedBox(height: 5),
+                  Text(meta, style: context.text.labelSmall),
                 ],
-              ],
+              ),
             ),
-          ),
-          if (onTap != null) ...[
-            const SizedBox(width: 6),
-            const Icon(Icons.chevron_right_rounded, size: 20, color: Color(0xFF94A3B8)),
+            if (onTap != null) ...[
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded, size: 22, color: c.muted),
+            ],
           ],
-        ],
+        ),
       ),
     );
-    return onTap == null ? card : GestureDetector(onTap: onTap, child: card);
   }
+}
+
+/// Marks a story or alert the user has not opened yet.
+class UnreadDot extends StatelessWidget {
+  const UnreadDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'New',
+        child: Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: context.colors.accent, shape: BoxShape.circle),
+        ),
+      );
 }

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class _FakeReports extends ReportNotifier {
   _FakeReports(List<ReportItem> reports) : super(ReportRepository()) {
@@ -46,7 +45,7 @@ ReportItem _report(String id, String start, String end, {List<AssetPerformance> 
       ),
     );
 
-/// The test font is much wider than Inter, so this behaves like a narrow phone.
+/// The test font is much wider than the app font, so this behaves like a narrow phone.
 Future<void> _pump(WidgetTester tester, List<ReportItem> reports) async {
   tester.view.physicalSize = const Size(400, 800);
   tester.view.devicePixelRatio = 1;
@@ -58,11 +57,11 @@ Future<void> _pump(WidgetTester tester, List<ReportItem> reports) async {
   await tester.pump();
 }
 
+/// The report itself, not the row of weeks above it.
+final _page = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-    FlutterSecureStorage.setMockInitialValues({});
-  });
+  setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
   final week = _report(
     'r2', '2026-11-08', '2026-11-15',
@@ -71,31 +70,25 @@ void main() {
   );
   final older = _report('r1', '2026-11-01', '2026-11-08');
 
-  testWidgets('a closed report shows the week at a glance', (tester) async {
+  testWidgets('the latest report is open, with the week in numbers', (tester) async {
     await _pump(tester, [week, older]);
-    expect(find.text('Nov 8 – Nov 15'), findsOneWidget);
-    expect(find.text('Latest'), findsOneWidget);
+    expect(find.text('8–15 Nov'), findsOneWidget);
+    expect(find.text('8–15 Nov, latest week'), findsOneWidget);
     expect(find.text('+0.64%'), findsOneWidget);
-    expect(find.text('3'), findsOneWidget);
-    expect(find.text('5'), findsOneWidget);
     expect(find.text('ORCL'), findsOneWidget);
-    expect(find.text('7.97%'), findsOneWidget);
-    expect(find.text('MSFT'), findsOneWidget);
-    expect(find.text('1.27%'), findsOneWidget);
-    expect(find.text('ASSET PERFORMANCE'), findsNothing);
-    expect(find.text('No portfolio to compare'), findsOneWidget);
+    expect(find.text('+7.97%'), findsOneWidget);
+    expect(find.text('−1.27%'), findsOneWidget);
+    await tester.scrollUntilVisible(find.textContaining('Not investment advice.'), 200, scrollable: _page);
+    expect(find.text('Top stories'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('opening a report shows its assets, stories and the notice', (tester) async {
-    await _pump(tester, [week]);
-    await tester.tap(find.text('Nov 8 – Nov 15'));
-    await tester.pumpAndSettle();
-    expect(find.text('ASSET PERFORMANCE'), findsOneWidget);
-    expect(find.text('TOP ARTICLES'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Not investment advice.'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.text('Not investment advice.'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+  testWidgets('the weeks above switch to another report', (tester) async {
+    await _pump(tester, [week, older]);
+    await tester.tap(find.text('1–8 Nov'));
+    await tester.pump();
+    expect(find.text('ORCL'), findsNothing);
+    expect(find.text('No stories reached your feed this week.'), findsOneWidget);
   });
 
   testWidgets('each asset shows what the week\'s stories said about it', (tester) async {
@@ -123,9 +116,6 @@ void main() {
       news: const AssetNews(stories: 0, positive: 0, negative: 0),
     );
     await _pump(tester, [_report('r3', '2026-11-08', '2026-11-15', assets: [nvda, quiet, _asset('MS', 2)])]);
-    await tester.tap(find.text('Nov 8 – Nov 15'));
-    await tester.pumpAndSettle();
-
     expect(find.text('4 stories: 3 negative, 1 positive'), findsOneWidget);
     expect(find.text('Export curbs widen'), findsOneWidget);
     expect(find.text('No stories about it in your feed this week'), findsOneWidget);

@@ -12,7 +12,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 AlertItem _alert(int i) => AlertItem.fromJson({
       'id': 'a$i',
@@ -74,10 +73,7 @@ class _ReportPages extends ReportRepository {
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-    FlutterSecureStorage.setMockInitialValues({});
-  });
+  setUpAll(() => FlutterSecureStorage.setMockInitialValues({}));
 
   group('alerts', () {
     test('later pages are added until the last one', () async {
@@ -156,7 +152,7 @@ void main() {
     expect(reports.state.hasMore, isFalse);
   });
 
-  testWidgets('scrolling the alerts screen loads the rest and the badge shows the total', (tester) async {
+  testWidgets('scrolling the alerts screen loads the rest', (tester) async {
     final pages = _AlertPages(30);
     await tester.pumpWidget(ProviderScope(
       overrides: [alertRepositoryProvider.overrideWithValue(pages)],
@@ -164,13 +160,12 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(pages.offsets, [0]);
-    expect(find.text('30'), findsOneWidget);
     await tester.scrollUntilVisible(find.textContaining('Alert 29'), 300, scrollable: find.byType(Scrollable).first);
     expect(pages.offsets, [0, 20]);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('scrolling the reports screen loads the older ones', (tester) async {
+  testWidgets('scrolling the weeks loads the older reports', (tester) async {
     final pages = _ReportPages(15);
     final container = ProviderContainer(overrides: [reportRepositoryProvider.overrideWithValue(pages)]);
     addTearDown(container.dispose);
@@ -180,8 +175,8 @@ void main() {
       child: const MaterialApp(home: ReportsScreen()),
     ));
     await tester.pump();
-    for (var i = 0; i < 12; i++) {
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
+    for (var i = 0; i < 6; i++) {
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(-400, 0));
       await tester.pump();
     }
     expect(pages.offsets, [0, 10]);

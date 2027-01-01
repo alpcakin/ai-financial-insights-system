@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/format.dart';
 import '../../core/severity.dart';
+import '../../core/theme.dart';
 import '../../data/models/news_models.dart';
 import '../../data/repositories/news_repository.dart';
 import '../../providers/auth_provider.dart';
@@ -11,273 +12,101 @@ import '../../providers/news_provider.dart';
 import '../../providers/portfolio_provider.dart';
 import '../../providers/watchlist_provider.dart';
 import '../../widgets/advice_notice.dart';
-import '../../widgets/ai_provider_badge.dart';
+import '../../widgets/impact.dart';
+import '../../widgets/layout.dart';
+import '../alerts/alert_row.dart';
+import 'asset_news_screen.dart';
 
-class ArticleCard extends ConsumerWidget {
-  final FeedArticle article;
-  final VoidCallback onTap;
-
-  const ArticleCard({super.key, required this.article, required this.onTap});
-
-  /// The story's impacts on the user's own assets, strongest first. Every related
-  /// asset has an impact, so none of the user's assets is left out.
-  List<AssetImpact> _myImpacts(WidgetRef ref) {
-    final mine = {
+/// The symbols the user owns or follows.
+Set<String> watchOwnSymbols(WidgetRef ref) => {
       for (final a in ref.watch(portfolioProvider).assets) a.assetSymbol,
       for (final i in ref.watch(watchlistProvider).items) i.assetSymbol,
     };
-    return article.assetImpacts.where((i) => mine.contains(i.symbol)).toList()
-      ..sort((a, b) => b.severity.compareTo(a.severity));
-  }
 
-  Color _sentimentColor() {
-    switch (article.sentimentLabel?.toLowerCase()) {
-      case 'positive': return const Color(0xFF10B981);
-      case 'negative': return const Color(0xFFEF4444);
-      default: return const Color(0xFF94A3B8);
-    }
-  }
+List<AssetImpact> _strongestFirst(Iterable<AssetImpact> impacts) =>
+    impacts.toList()..sort((a, b) => b.severity.compareTo(a.severity));
 
-  String _timeAgo() {
-    if (article.publishedAt == null) return '';
-    final published = DateTime.tryParse(article.publishedAt!);
-    if (published == null) return '';
-    final diff = DateTime.now().difference(published);
-    if (diff.inDays > 0) return '${diff.inDays}d ago';
-    if (diff.inHours > 0) return '${diff.inHours}h ago';
-    return '${diff.inMinutes}m ago';
-  }
+/// One story in a list. What it means for the user's own assets comes first; a story
+/// that touches none of them shows its overall level instead.
+class ArticleRow extends ConsumerWidget {
+  final FeedArticle article;
+  final VoidCallback onTap;
 
-  String _cleanSource(String source) {
-    var s = source.split('|').first.trim();
-    s = s.replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>');
-    return s;
-  }
+  const ArticleRow({super.key, required this.article, required this.onTap});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final myImpacts = _myImpacts(ref).take(3).toList();
+    final c = context.colors;
+    final own = watchOwnSymbols(ref);
+    // Every related asset has an impact, so none of the user's assets is left out.
+    final myImpacts = _strongestFirst(article.assetImpacts.where((i) => own.contains(i.symbol)));
+    final source = article.source == null ? null : cleanSource(article.source!);
+    final time = timeAgo(article.publishedAt);
 
-    return Opacity(
-      opacity: article.read ? 0.72 : 1.0,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (article.sentimentLabel != null) ...[
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: _sentimentColor(),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        article.sentimentLabel!,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: _sentimentColor(),
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(pageMargin, 16, pageMargin, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (!article.read) ...[const UnreadDot(), const SizedBox(width: 8)],
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      if (source != null)
+                        TextSpan(text: article.sources.length > 1 ? '$source +${article.sources.length - 1}' : source),
+                      if (time.isNotEmpty) TextSpan(text: source == null ? time : ' · $time'),
+                      if (article.isManual) const TextSpan(text: ' · Your source'),
+                      if (article.analyzedByName != null)
+                        TextSpan(
+                          text: ' · ${article.analyzedByName}',
+                          style: article.isFallback ? TextStyle(color: c.caution) : null,
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(width: 1, height: 10, color: const Color(0xFFE2E8F0)),
-                    const SizedBox(width: 8),
-                  ],
-                  if (article.source != null)
-                    Flexible(
-                      child: Text(
-                        article.sources.length > 1
-                            ? '${_cleanSource(article.source!)} +${article.sources.length - 1}'
-                            : _cleanSource(article.source!),
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 11, color: const Color(0xFF64748B)),
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _timeAgo(),
-                    style: GoogleFonts.inter(fontSize: 11, color: const Color(0xFF94A3B8)),
+                    ]),
+                    style: context.text.labelSmall,
                   ),
-                  if (article.analyzedByName != null) ...[
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: AiProviderBadge(
-                        name: article.analyzedByName,
-                        isFallback: article.isFallback,
-                      ),
-                    ),
-                  ],
-                  if (article.isManual) ...[
-                    const SizedBox(width: 6),
-                    const _ManualBadge(),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 10),
-              if (myImpacts.isNotEmpty) ...[
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: myImpacts.map((i) => _MyImpactChip(impact: i)).toList(),
                 ),
-                const SizedBox(height: 8),
               ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              article.title,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: article.read
+                  ? context.text.titleMedium?.copyWith(fontWeight: FontWeight.w500)
+                  : context.text.titleMedium,
+            ),
+            if (article.analysisFailed) ...[const SizedBox(height: 6), const _AnalysisFailedNote()],
+            if (article.summary != null) ...[
+              const SizedBox(height: 5),
               Text(
-                article.title,
+                article.summary!,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0F172A),
-                  height: 1.35,
-                ),
-              ),
-              if (article.analysisFailed) ...[
-                const SizedBox(height: 6),
-                const _AnalysisFailedNote(),
-              ],
-              if (article.summary != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  article.summary!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.inter(
-                    fontSize: 12,
-                    color: const Color(0xFF64748B),
-                    height: 1.45,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (article.severity != null)
-                    Container(
-                      margin: const EdgeInsets.only(right: 2),
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: severityColor(article.severity).withAlpha(15),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: severityColor(article.severity).withAlpha(80)),
-                      ),
-                      child: Text(
-                        severityLabel(article.severity!),
-                        style: GoogleFonts.inter(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: severityColor(article.severity),
-                        ),
-                      ),
-                    ),
-                  ...article.matchedTopics.take(2).map((topic) => _TopicTag(topic)),
-                ],
+                style: context.text.bodyMedium?.copyWith(color: c.muted),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The story's effect on one of the user's own assets: direction and level.
-class _MyImpactChip extends StatelessWidget {
-  final AssetImpact impact;
-
-  const _MyImpactChip({required this.impact});
-
-  @override
-  Widget build(BuildContext context) {
-    final (icon, color) = switch (impact.impact.toLowerCase()) {
-      'positive' => (Icons.arrow_upward_rounded, const Color(0xFF34D399)),
-      'negative' => (Icons.arrow_downward_rounded, const Color(0xFFF87171)),
-      _ => (Icons.remove_rounded, const Color(0xFFCBD5E1)),
-    };
-    return Semantics(
-      label: '${impact.symbol}: ${impact.impact}, ${severityLabel(impact.severity)}',
-      excludeSemantics: true,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F172A),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              impact.symbol,
-              style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
-            ),
-            const SizedBox(width: 4),
-            Icon(icon, size: 12, color: color),
-            const SizedBox(width: 2),
-            Text(
-              severityLabel(impact.severity),
-              style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: color),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A followed topic that brought the story to the feed, told apart from asset symbols.
-class _TopicTag extends StatelessWidget {
-  final String name;
-
-  const _TopicTag(this.name);
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'In your feed because you follow $name',
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        decoration: BoxDecoration(
-          color: const Color(0xFFEEF2FF),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.sell_outlined, size: 11, color: Color(0xFF4338CA)),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF4338CA),
-                ),
+            if (myImpacts.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final i in myImpacts) AssetImpactTag(symbol: i.symbol, impact: i.impact, severity: i.severity),
+                ],
               ),
-            ),
+            ] else if (article.severity != null) ...[
+              const SizedBox(height: 10),
+              _Verdict(severity: article.severity, sentiment: article.sentimentLabel),
+            ],
+            if (article.matchedTopics.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('You follow ${article.matchedTopics.take(2).join(' and ')}', style: context.text.labelSmall),
+            ],
           ],
         ),
       ),
@@ -285,77 +114,139 @@ class _TopicTag extends StatelessWidget {
   }
 }
 
-class _ManualBadge extends StatelessWidget {
-  const _ManualBadge();
+/// A story's overall importance and direction, in words next to the marks.
+class _Verdict extends StatelessWidget {
+  final int? severity;
+  final String? sentiment;
+
+  const _Verdict({required this.severity, required this.sentiment});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        'Manual',
-        style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: const Color(0xFF1D4ED8)),
-      ),
+    final style = context.text.labelMedium;
+    return Wrap(
+      spacing: 14,
+      runSpacing: 6,
+      children: [
+        if (severity != null)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(child: ImpactBars(severity!)),
+              const SizedBox(width: 6),
+              Text('${severityLabel(severity!)} impact', style: style),
+            ],
+          ),
+        if (sentiment != null) DirectionWord(sentiment!),
+      ],
     );
   }
+}
+
+/// "▲ Positive": an analysis direction as a mark and a word.
+class DirectionWord extends StatelessWidget {
+  final String word;
+
+  const DirectionWord(this.word, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DirectionMark.of(word),
+          const SizedBox(width: 6),
+          Text(
+            capitalize(word.toLowerCase()),
+            style: context.text.labelMedium
+                ?.copyWith(color: context.colors.direction(DirectionMark.directionOf(word))),
+          ),
+        ],
+      );
 }
 
 class _AnalysisFailedNote extends StatelessWidget {
   const _AnalysisFailedNote();
 
   @override
+  Widget build(BuildContext context) => Text(
+        'None of your models could analyze this story.',
+        style: context.text.bodySmall?.copyWith(color: context.colors.caution),
+      );
+}
+
+void showArticle(BuildContext context, FeedArticle article) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArticleScreen(article: article)));
+
+/// Opens a story of the user's feed by its id, for alerts, pushes and reports.
+void openFeedArticle(BuildContext context, WidgetRef ref, String articleId) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => _ArticleLoader(articleId)));
+
+class _ArticleLoader extends ConsumerStatefulWidget {
+  final String articleId;
+
+  const _ArticleLoader(this.articleId);
+
+  @override
+  ConsumerState<_ArticleLoader> createState() => _ArticleLoaderState();
+}
+
+class _ArticleLoaderState extends ConsumerState<_ArticleLoader> {
+  FeedArticle? _article;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final token = ref.read(authProvider).token ?? '';
+    final news = ref.read(newsProvider.notifier);
+    try {
+      final article = await ref.read(newsRepositoryProvider).getArticle(token, widget.articleId);
+      if (!mounted) return;
+      setState(() => _article = article);
+      if (!article.read) news.markRead(token, article.id);
+    } on NewsException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Network error. Please try again.');
+    }
+  }
+
+  void _retry() {
+    setState(() => _error = null);
+    _load();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Text(
-      'Analysis failed: none of your models could analyze this article.',
-      style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFFB45309), height: 1.4),
+    final article = _article;
+    if (article != null) return ArticleScreen(article: article);
+    return Scaffold(
+      appBar: AppBar(),
+      body: _error == null
+          ? const LoadingRows(count: 3)
+          : SingleChildScrollView(
+              child: StateMessage.error(title: 'The story did not open', detail: _error!, onRetry: _retry),
+            ),
     );
   }
 }
 
-/// Opens a story of the user's feed by its id, for alerts, pushes and reports.
-Future<void> openFeedArticle(BuildContext context, WidgetRef ref, String articleId) async {
-  final token = ref.read(authProvider).token ?? '';
-  final messenger = ScaffoldMessenger.of(context);
-  try {
-    final article = await ref.read(newsRepositoryProvider).getArticle(token, articleId);
-    if (!context.mounted) return;
-    if (!article.read) ref.read(newsProvider.notifier).markRead(token, article.id);
-    showArticleDetail(context, article);
-  } on NewsException catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(e.message)));
-  } catch (_) {
-    messenger.showSnackBar(const SnackBar(content: Text('Network error. Please try again.')));
-  }
-}
-
-void showArticleDetail(BuildContext context, FeedArticle article) {
-  showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (_) => ArticleDetailSheet(article: article),
-  );
-}
-
-/// One story in full. When several models analyzed it, the sheet switches between
+/// One story in full. When several models analyzed it, the page switches between
 /// their analyses; the feed entry itself keeps the analysis it was delivered with.
-class ArticleDetailSheet extends ConsumerStatefulWidget {
+class ArticleScreen extends ConsumerStatefulWidget {
   final FeedArticle article;
 
-  const ArticleDetailSheet({super.key, required this.article});
+  const ArticleScreen({super.key, required this.article});
 
   @override
-  ConsumerState<ArticleDetailSheet> createState() => _ArticleDetailSheetState();
+  ConsumerState<ArticleScreen> createState() => _ArticleScreenState();
 }
 
-class _ArticleDetailSheetState extends ConsumerState<ArticleDetailSheet> {
+class _ArticleScreenState extends ConsumerState<ArticleScreen> {
   List<ArticleAnalysis> _analyses = const [];
   late String? _selected = widget.article.analyzedBy;
 
@@ -373,303 +264,276 @@ class _ArticleDetailSheetState extends ConsumerState<ArticleDetailSheet> {
       final analyses = await ref.read(newsRepositoryProvider).getAnalyses(token, article.id);
       if (mounted) setState(() => _analyses = analyses);
     } catch (_) {
-      // The sheet still shows the analysis the article came with.
+      // The page still shows the analysis the article came with.
     }
   }
 
-  ArticleAnalysis? get _other {
-    if (_selected == article.analyzedBy) return null;
-    for (final a in _analyses) {
-      if (a.provider == _selected) return a;
-    }
-    return null;
-  }
-
-  Color _sentimentColor(String? sentiment) {
-    switch (sentiment?.toLowerCase()) {
-      case 'positive': return const Color(0xFF10B981);
-      case 'negative': return const Color(0xFFEF4444);
-      default: return const Color(0xFF94A3B8);
-    }
-  }
+  ArticleAnalysis? get _other =>
+      _selected == article.analyzedBy ? null : _analyses.where((a) => a.provider == _selected).firstOrNull;
 
   Future<void> _openUrl(String url) async {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
+    final uri = Uri.tryParse(url);
+    final opened = uri != null &&
+        await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((Object _) => false);
+    if (!opened && mounted) showMessage(context, 'The link could not be opened.');
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     final other = _other;
     final sentiment = other != null ? other.sentimentLabel : article.sentimentLabel;
     final severity = other != null ? other.severity : article.severity;
     final summary = other != null ? other.summary : article.summary;
     final impacts = other != null ? other.assetImpacts : article.assetImpacts;
-    final sentimentColor = _sentimentColor(sentiment);
+    final own = watchOwnSymbols(ref);
+    final mine = _strongestFirst(impacts.where((i) => own.contains(i.symbol)));
+    final rest = _strongestFirst(impacts.where((i) => !own.contains(i.symbol)));
+    final source = article.source == null ? null : cleanSource(article.source!);
+    final meta = [
+      ?source,
+      if (article.publishedAt != null) timeAgo(article.publishedAt),
+      if (article.isManual) 'Your source',
+    ].where((part) => part.isNotEmpty).join(' · ');
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.6,
-      maxChildSize: 0.95,
-      builder: (_, controller) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        child: ListView(
-          controller: controller,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE2E8F0),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
+    return Scaffold(
+      appBar: AppBar(),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(pageMargin, 0, pageMargin, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (!article.analysisFailed) ...[
+                if (meta.isNotEmpty) Text(meta, style: context.text.bodySmall),
+                const SizedBox(height: 8),
+                Semantics(header: true, child: Text(article.title, style: context.text.headlineMedium)),
+                if (article.analysisFailed) ...[const SizedBox(height: 12), const _AnalysisFailedNote()],
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  alignment: Alignment.topLeft,
+                  child: _analyses.length > 1
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 20),
+                          child: _ModelPicker(
+                            analyses: _analyses,
+                            selected: _selected,
+                            onSelect: (provider) => setState(() => _selected = provider),
+                          ),
+                        )
+                      : const SizedBox(width: double.infinity),
+                ),
+                if (article.isFallback && other == null) ...[
+                  const SizedBox(height: 14),
                   Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(color: sentimentColor, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    sentiment ?? 'neutral',
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: sentimentColor,
-                    ),
-                  ),
-                ],
-                if (severity != null) ...[
-                  const SizedBox(width: 12),
-                  Container(width: 1, height: 12, color: const Color(0xFFE2E8F0)),
-                  const SizedBox(width: 12),
-                  Flexible(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: c.cautionWash, borderRadius: BorderRadius.circular(8)),
                     child: Text(
-                      'Severity: ${severityLabel(severity)}',
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B)),
+                      'Your model had no analysis for this story, so this one is from '
+                      '${article.analyzedByName ?? 'another model'}.',
+                      style: context.text.bodySmall?.copyWith(color: c.caution),
                     ),
                   ),
                 ],
-                if (article.isManual) ...[
-                  const SizedBox(width: 12),
-                  const _ManualBadge(),
+                if (severity != null || (sentiment != null && !article.analysisFailed)) ...[
+                  const SizedBox(height: 18),
+                  _Verdict(severity: severity, sentiment: sentiment),
+                ],
+                if (summary != null) ...[const SizedBox(height: 10), Text(summary, style: context.text.bodyLarge)],
+                if (_analyses.length <= 1 && article.analyzedByName != null) ...[
+                  const SizedBox(height: 10),
+                  Text('Analyzed by ${article.analyzedByName}', style: context.text.bodySmall),
                 ],
               ],
             ),
-            const SizedBox(height: 14),
-            Text(
-              article.title,
-              style: GoogleFonts.inter(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: const Color(0xFF0F172A),
-                height: 1.3,
+          ),
+          if (mine.isNotEmpty) ...[
+            const SectionHeader('Your assets'),
+            ...ruled([for (final i in mine) _ImpactRow(i)]),
+          ],
+          if (rest.isNotEmpty) ...[
+            SectionHeader(mine.isEmpty ? 'Assets it affects' : 'Other assets'),
+            ...ruled([for (final i in rest) _ImpactRow(i)]),
+          ],
+          if (summary != null || impacts.isNotEmpty)
+            const Padding(padding: EdgeInsets.fromLTRB(pageMargin, 16, pageMargin, 0), child: AdviceNotice()),
+          if (article.sources.length > 1) ...[
+            SectionHeader('Reported by ${article.sources.length} outlets'),
+            ...ruled([for (final s in article.sources) _OutletRow(source: s, onTap: () => _openUrl(s.url))]),
+          ],
+        ],
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(color: c.paper, border: Border(top: BorderSide(color: c.rule))),
+        child: SafeArea(
+          minimum: const EdgeInsets.only(bottom: 10),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(pageMargin, 10, pageMargin, 0),
+            child: FilledButton(
+              onPressed: () => _openUrl(article.url),
+              child: Text(
+                source == null ? 'Read the full story' : 'Read the full story at $source',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              [
-                if (article.source != null)
-                  article.source!.split('|').first.trim().replaceAll('&amp;', '&'),
-                if (article.publishedAt != null) article.publishedAt!.substring(0, 10),
-              ].join(' · '),
-              style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF94A3B8)),
-            ),
-            if (article.analysisFailed) ...[
-              const SizedBox(height: 12),
-              const _AnalysisFailedNote(),
-            ],
-            if (_analyses.length > 1) ...[
-              const SizedBox(height: 14),
-              Text(
-                'COMPARE MODELS',
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF94A3B8),
-                  letterSpacing: 0.8,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The models that read the story, each with its own direction and level, so they can
+/// be compared before one is opened.
+class _ModelPicker extends StatelessWidget {
+  final List<ArticleAnalysis> analyses;
+  final String? selected;
+  final ValueChanged<String> onSelect;
+
+  const _ModelPicker({required this.analyses, required this.selected, required this.onSelect});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Compare models', style: context.text.titleSmall),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [for (final a in analyses) _tab(context, a)],
+        ),
+      ],
+    );
+  }
+
+  Widget _tab(BuildContext context, ArticleAnalysis analysis) {
+    final c = context.colors;
+    final isSelected = analysis.provider == selected;
+    final shape = BorderRadius.circular(8);
+    final verdict = [
+      if (analysis.sentimentLabel != null) analysis.sentimentLabel!.toLowerCase(),
+      if (analysis.severity != null) '${severityLabel(analysis.severity!)} impact',
+    ].join(', ');
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${analysis.providerName}: $verdict',
+      excludeSemantics: true,
+      onTap: () => onSelect(analysis.provider),
+      child: Material(
+        color: isSelected ? c.accentWash : c.paper,
+        shape: RoundedRectangleBorder(
+          borderRadius: shape,
+          side: BorderSide(color: isSelected ? c.accent : c.outline, width: isSelected ? 2 : 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => onSelect(analysis.provider),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  analysis.providerName,
+                  style: context.text.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: isSelected ? c.accent : c.ink,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: _analyses
-                    .map(
-                      (a) => ChoiceChip(
-                        label: Text(a.providerName, style: GoogleFonts.inter(fontSize: 12)),
-                        selected: a.provider == _selected,
-                        onSelected: (_) => setState(() => _selected = a.provider),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ] else if (article.analyzedByName != null) ...[
-              const SizedBox(height: 10),
-              Row(
+                const SizedBox(height: 5),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DirectionMark.of(analysis.sentimentLabel),
+                    const SizedBox(width: 6),
+                    if (analysis.severity != null) ImpactBars(analysis.severity!, height: 11),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the story means for one asset, and the model's reason.
+class _ImpactRow extends ConsumerWidget {
+  final AssetImpact impact;
+
+  const _ImpactRow(this.impact);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return InkWell(
+      onTap: () => openAssetPage(context, ref, impact.symbol),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(pageMargin, 14, 12, 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Analyzed by',
-                    style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF94A3B8)),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: AiProviderBadge(
-                      name: article.analyzedByName,
-                      isFallback: article.isFallback,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            if (article.isFallback && other == null) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Your chosen model had no analysis for this article, so another model\'s view is shown.',
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  color: const Color(0xFFB45309),
-                  height: 1.4,
-                ),
-              ),
-            ],
-            if (summary != null) ...[
-              const SizedBox(height: 18),
-              Text(
-                summary,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  color: const Color(0xFF334155),
-                  height: 1.6,
-                ),
-              ),
-            ],
-            if (impacts.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              Text(
-                'ASSET IMPACTS',
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF94A3B8),
-                  letterSpacing: 0.8,
-                ),
-              ),
-              const SizedBox(height: 10),
-              ...impacts.map((impact) {
-                final isPositive = impact.impact.toLowerCase() == 'positive';
-                final isNegative = impact.impact.toLowerCase() == 'negative';
-                final impactColor = isPositive
-                    ? const Color(0xFF10B981)
-                    : isNegative
-                        ? const Color(0xFFEF4444)
-                        : const Color(0xFF94A3B8);
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          impact.symbol,
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              impact.impact,
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: impactColor,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              impact.reason,
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                color: const Color(0xFF64748B),
-                                height: 1.4,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      Text(impact.symbol, style: context.text.titleSmall),
+                      _Verdict(severity: impact.severity, sentiment: impact.impact),
                     ],
                   ),
-                );
-              }),
-            ],
-            if (summary != null || impacts.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              const AdviceNotice(),
-            ],
-            if (article.sources.length > 1) ...[
-              const SizedBox(height: 24),
-              Text(
-                'REPORTED BY ${article.sources.length} OUTLETS',
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF94A3B8),
-                  letterSpacing: 0.8,
-                ),
+                  if (impact.reason.isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    Text(impact.reason, style: context.text.bodyMedium),
+                  ],
+                ],
               ),
-              const SizedBox(height: 6),
-              ...article.sources.map(
-                (s) => ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(
-                    s.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF0F172A)),
-                  ),
-                  subtitle: Text(
-                    s.source ?? '',
-                    style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF64748B)),
-                  ),
-                  trailing: const Icon(Icons.open_in_new_rounded, size: 16, color: Color(0xFF94A3B8)),
-                  onTap: () => _openUrl(s.url),
-                ),
-              ),
-            ],
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: () => _openUrl(article.url),
-              child: Text('Read Full Article', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
             ),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right_rounded, size: 22, color: context.colors.muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OutletRow extends StatelessWidget {
+  final ArticleSource source;
+  final VoidCallback onTap;
+
+  const _OutletRow({required this.source, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: pageMargin, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (source.source != null) Text(cleanSource(source.source!), style: context.text.labelSmall),
+                  const SizedBox(height: 2),
+                  Text(source.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.text.bodyMedium),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Icon(Icons.open_in_new_rounded, size: 18, color: context.colors.muted, semanticLabel: 'Opens the browser'),
           ],
         ),
       ),

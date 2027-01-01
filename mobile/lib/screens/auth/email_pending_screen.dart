@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+
+import '../../core/theme.dart';
 
 class EmailPendingScreen extends StatelessWidget {
   final String email;
@@ -7,64 +8,57 @@ class EmailPendingScreen extends StatelessWidget {
   const EmailPendingScreen({super.key, required this.email});
 
   @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(),
+        body: CheckInbox(
+          before: 'We sent a link to ',
+          email: email,
+          after: '. Open it to confirm your address, then sign in.',
+        ),
+      );
+}
+
+/// Tells the user that the next step waits in their inbox.
+class CheckInbox extends StatelessWidget {
+  final String before;
+  final String email;
+  final String after;
+
+  const CheckInbox({super.key, required this.before, required this.email, required this.after});
+
+  @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 48),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Icon(
-                Icons.mark_email_unread_outlined,
-                size: 72,
-                color: Color(0xFF0EA5E9),
-              ),
-              const SizedBox(height: 32),
-              Text(
-                'Check your email',
-                style: GoogleFonts.inter(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0F172A),
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(pageMargin, 24, pageMargin, 32),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Icon(Icons.mark_email_unread_outlined, size: 40, color: context.colors.accent),
                 ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'We sent a verification link to',
-                style: GoogleFonts.inter(fontSize: 15, color: const Color(0xFF64748B)),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                email,
-                style: GoogleFonts.inter(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF0F172A),
+                const SizedBox(height: 18),
+                Text('Check your email', style: context.text.headlineMedium),
+                const SizedBox(height: 10),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: before),
+                    TextSpan(text: email, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    TextSpan(text: after),
+                  ]),
+                  style: context.text.bodyLarge,
                 ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Click the link to activate your account, then sign in.',
-                style: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF94A3B8)),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 48),
-              FilledButton(
-                onPressed: () => Navigator.pop(context),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                ),
-                child: Text(
-                  'Back to Sign In',
-                  style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
+                const SizedBox(height: 10),
+                Text('Nothing there after a few minutes? Look in the spam folder.', style: context.text.bodySmall),
+                const SizedBox(height: 28),
+                FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Back to sign in')),
+              ],
+            ),
           ),
         ),
       ),
